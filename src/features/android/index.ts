@@ -10,6 +10,7 @@ import { lazyComponent } from "@/ui";
 import { registerToolWindow } from "@/workbench/contributions";
 import { androidModulesOf, resetAndroidVariants, syncAndroidVariantsProject } from "@/workbench/androidVariants";
 import { attachDebuggerToAndroidProcess } from "./attachDebugger";
+import { dumpAndroidHeap } from "./dumpHeap";
 import { clearAndroidLintDiagnostics, runAndroidLint } from "./lint";
 import { registerAndroidResources } from "./resources";
 
@@ -91,6 +92,14 @@ export function activate(): () => void {
       icon: "debug",
       when: "projectOpen",
       run: () => void attachDebuggerToAndroidProcess(),
+    },
+    {
+      id: "android.dumpHeap",
+      title: "Dump Android App Heap (HPROF)",
+      category: "Android",
+      icon: "heap-snapshot",
+      when: "projectOpen",
+      run: () => void dumpAndroidHeap(),
     },
     {
       id: "android.runLint",

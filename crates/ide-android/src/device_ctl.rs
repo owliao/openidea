@@ -166,6 +166,73 @@ pub fn adb_quick_control(serial: &str, control: AndroidQuickControl, sdk_root: O
     Ok(())
 }
 
+/// Dumps a Java/ART heap snapshot (`.hprof`) for `process` (PID or package name) on `serial`,
+/// pulls it locally to a temporary `.hprof` file, and cleans up the device temp file.
+pub fn adb_dump_heap(serial: &str, process: &str, sdk_root: Option<&Path>) -> IdeResult<PathBuf> {
+    let process = process.trim();
+    if process.is_empty() || process.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(IdeError::invalid("Invalid Android process PID or package name"));
+    }
+    let adb = resolve_adb(sdk_root)?;
+    let ts = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+    let remote = format!("/data/local/tmp/openidea_heap_{ts}.hprof");
+
+    let mut dump = Command::new(&adb);
+    dump.args(["-s", serial, "shell", "am", "dumpheap", process, &remote]);
+    let out = process::run(dump, Duration::from_secs(30), None)?;
+    if !out.success {
+        let msg = if !out.stderr.trim().is_empty() { out.stderr.trim() } else { out.stdout.trim() };
+        return Err(IdeError::unavailable(if msg.is_empty() {
+            format!("am dumpheap failed for {process}")
+        } else {
+            msg.to_owned()
+        }));
+    }
+
+    // `am dumpheap` writes asynchronously on Android: poll until file size stabilizes (>0 bytes).
+    let mut prev_size = 0u64;
+    let mut stable_ticks = 0u32;
+    for _ in 0..30 {
+        std::thread::sleep(Duration::from_millis(250));
+        let mut stat = Command::new(&adb);
+        stat.args(["-s", serial, "shell", "stat", "-c", "%s", &remote]);
+        if let Ok(s_out) = process::run(stat, Duration::from_secs(5), None)
+            && let Ok(sz) = s_out.stdout.trim().parse::<u64>()
+            && sz > 0
+        {
+            if sz == prev_size {
+                stable_ticks += 1;
+                if stable_ticks >= 2 {
+                    break;
+                }
+            } else {
+                prev_size = sz;
+                stable_ticks = 0;
+            }
+        }
+    }
+
+    let safe_proc: String = process.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+    let dest = std::env::temp_dir().join(format!("openidea-android-{safe_proc}-{ts}.hprof"));
+    let mut pull = Command::new(&adb);
+    pull.args(["-s", serial, "pull", &remote]).arg(&dest);
+    let pull_out = process::run(pull, Duration::from_secs(60), None)?;
+
+    let mut rm = Command::new(&adb);
+    rm.args(["-s", serial, "shell", "rm", "-f", &remote]);
+    let _ = process::run(rm, Duration::from_secs(5), None);
+
+    if !pull_out.success || !dest.is_file() {
+        let msg = if !pull_out.stderr.trim().is_empty() { pull_out.stderr.trim() } else { pull_out.stdout.trim() };
+        return Err(IdeError::unavailable(if msg.is_empty() {
+            "Failed to pull heap dump from device".to_owned()
+        } else {
+            msg.to_owned()
+        }));
+    }
+    Ok(dest)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

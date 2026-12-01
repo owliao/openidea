@@ -1,0 +1,249 @@
+id = "android"
+name = "Android App"
+group = "Kotlin"
+icon = "android-device"
+order = 2
+description = "An Android Gradle application with Kotlin (Empty Views or Jetpack Compose)."
+
+[[fields]]
+id = "template"
+label = "Template:"
+type = "choice"
+segmented = true
+options = [
+    { value = "views", label = "Empty Views Activity" },
+    { value = "compose", label = "Empty Compose Activity" },
+]
+default = "views"
+
+[[fields]]
+id = "package"
+label = "Package:"
+type = "text"
+pattern = '^[A-Za-z_][\w]*(\.[A-Za-z_][\w]*)+$'
+default = "com.example.{{name|ident}}"
+
+[[fields]]
+id = "minSdk"
+label = "Minimum SDK:"
+type = "choice"
+options = ["24", "26", "28", "30", "33"]
+default = "24"
+
+[[fields]]
+id = "targetSdk"
+label = "Target SDK:"
+type = "choice"
+options = ["36", "35", "34"]
+default = "36"
+
+[[files]]
+path = "settings.gradle.kts"
+content = '''
+pluginManagement {
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+rootProject.name = "{{name}}"
+include(":app")
+'''
+
+[[files]]
+path = "build.gradle.kts"
+content = '''
+plugins {
+    id("com.android.application") version "8.9.1" apply false
+    id("org.jetbrains.kotlin.android") version "2.1.20" apply false
+    id("org.jetbrains.kotlin.plugin.compose") version "2.1.20" apply false
+}
+'''
+
+[[files]]
+path = "gradle.properties"
+content = '''
+org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+android.useAndroidX=true
+kotlin.code.style=official
+android.nonTransitiveRClass=true
+'''
+
+[[files]]
+path = "app/build.gradle.kts"
+when = { template = "views" }
+content = '''
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+}
+
+android {
+    namespace = "{{package}}"
+    compileSdk = {{targetSdk}}
+
+    defaultConfig {
+        applicationId = "{{package}}"
+        minSdk = {{minSdk}}
+        targetSdk = {{targetSdk}}
+        versionCode = 1
+        versionName = "1.0"
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+}
+
+dependencies {
+    implementation("androidx.core:core-ktx:1.15.0")
+    implementation("androidx.appcompat:appcompat:1.7.0")
+}
+'''
+
+[[files]]
+path = "app/build.gradle.kts"
+when = { template = "compose" }
+content = '''
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
+}
+
+android {
+    namespace = "{{package}}"
+    compileSdk = {{targetSdk}}
+
+    defaultConfig {
+        applicationId = "{{package}}"
+        minSdk = {{minSdk}}
+        targetSdk = {{targetSdk}}
+        versionCode = 1
+        versionName = "1.0"
+    }
+
+    buildFeatures {
+        compose = true
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+}
+
+dependencies {
+    implementation("androidx.core:core-ktx:1.15.0")
+    implementation("androidx.activity:activity-compose:1.10.1")
+    implementation(platform("androidx.compose:compose-bom:2025.02.00"))
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.compose.material3:material3")
+}
+'''
+
+[[files]]
+path = "app/src/main/AndroidManifest.xml"
+content = '''
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application
+        android:allowBackup="true"
+        android:label="@string/app_name">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
+'''
+
+[[files]]
+path = "app/src/main/res/values/strings.xml"
+content = '''
+<resources>
+    <string name="app_name">{{name}}</string>
+</resources>
+'''
+
+[[files]]
+path = "app/src/main/res/layout/activity_main.xml"
+when = { template = "views" }
+content = '''
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <TextView
+        android:id="@+id/greeting"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:text="@string/app_name" />
+</FrameLayout>
+'''
+
+[[files]]
+path = "app/src/main/java/{{package|path}}/MainActivity.kt"
+when = { template = "views" }
+content = '''
+package {{package}}
+
+import android.app.Activity
+import android.os.Bundle
+
+class MainActivity : Activity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
+    }
+}
+'''
+
+[[files]]
+path = "app/src/main/java/{{package|path}}/MainActivity.kt"
+when = { template = "compose" }
+content = '''
+package {{package}}
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.material3.Text
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent {
+            Text("Hello {{name}}")
+        }
+    }
+}
+'''

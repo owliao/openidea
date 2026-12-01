@@ -159,6 +159,7 @@ pub enum Record<'a> {
     },
 }
 
+const MAGIC_1_0_3: &[u8] = b"JAVA PROFILE 1.0.3\0";
 const MAGIC_1_0_2: &[u8] = b"JAVA PROFILE 1.0.2\0";
 const MAGIC_1_0_1: &[u8] = b"JAVA PROFILE 1.0.1\0";
 
@@ -182,8 +183,10 @@ fn truncated(buf: &[u8]) -> HeapError {
 }
 
 pub fn parse_header(buf: &[u8]) -> Result<HprofHeader, HeapError> {
-    let magic =
-        [MAGIC_1_0_2, MAGIC_1_0_1].into_iter().find(|magic| buf.starts_with(magic)).ok_or(HeapError::NotHprof)?;
+    let magic = [MAGIC_1_0_3, MAGIC_1_0_2, MAGIC_1_0_1]
+        .into_iter()
+        .find(|magic| buf.starts_with(magic))
+        .ok_or(HeapError::NotHprof)?;
     let mut r = Reader::new(buf, magic.len(), 8);
     let id_size = r.u4()?;
     let id_size = u8::try_from(id_size).map_err(|_| HeapError::UnsupportedIdSize(id_size))?;
@@ -271,8 +274,9 @@ fn walk_segment<'a>(
     let mut r = Reader::new(&buf[..segment.end], segment.start, id_size);
     while r.pos() < segment.end {
         let at = r.pos();
-        let record = read_sub_record(&mut r)?;
-        visit(at, record)?;
+        if let Some(record) = read_sub_record_opt(&mut r)? {
+            visit(at, record)?;
+        }
     }
     Ok(())
 }
@@ -280,12 +284,19 @@ fn walk_segment<'a>(
 /// Reads the sub-record whose tag is at `at`, as given by [`Record::Heap`].
 pub fn record_at(buf: &[u8], at: usize, id_size: u8) -> Result<HeapRecord<'_>, HeapError> {
     check_id_size(id_size)?;
-    read_sub_record(&mut Reader::new(buf, at, id_size))
+    let mut r = Reader::new(buf, at, id_size);
+    read_sub_record_opt(&mut r)?
+        .ok_or(HeapError::UnknownSubRecord { tag: buf.get(at).copied().unwrap_or(0), at: at as u64 })
 }
 
-fn read_sub_record<'a>(r: &mut Reader<'a>) -> Result<HeapRecord<'a>, HeapError> {
+fn read_sub_record_opt<'a>(r: &mut Reader<'a>) -> Result<Option<HeapRecord<'a>>, HeapError> {
     let at = r.pos();
     let tag = r.u1()?;
+    // Android ART HPROF 1.0.3 HEAP_DUMP_INFO (heap type u4 + heap name id): metadata only.
+    if tag == 0xFE {
+        r.skip(4 + usize::from(r.id_size()))?;
+        return Ok(None);
+    }
     // (kind, carries a thread serial, bytes after it)
     let root = match tag {
         0xFF => Some((HeapRootKind::Unknown, false, 0)),
@@ -297,22 +308,25 @@ fn read_sub_record<'a>(r: &mut Reader<'a>) -> Result<HeapRecord<'a>, HeapError> 
         0x06 => Some((HeapRootKind::ThreadBlock, true, 0)),
         0x07 => Some((HeapRootKind::MonitorUsed, false, 0)),
         0x08 => Some((HeapRootKind::ThreadObject, true, 4)),
+        // Android ART HPROF 1.0.3 GC root tags.
+        0x89..=0x8D | 0x90 => Some((HeapRootKind::Unknown, false, 0)),
+        0x8E => Some((HeapRootKind::MonitorUsed, true, 4)),
         _ => None,
     };
     if let Some((kind, has_serial, trailing)) = root {
         let id = r.id()?;
         let thread_serial = if has_serial { Some(r.u4()?) } else { None };
         r.skip(trailing)?;
-        return Ok(HeapRecord::Root { kind, id, thread_serial });
+        return Ok(Some(HeapRecord::Root { kind, id, thread_serial }));
     }
     match tag {
-        0x20 => read_class_dump(r).map(HeapRecord::Class),
+        0x20 => read_class_dump(r).map(|c| Some(HeapRecord::Class(c))),
         0x21 => {
             let id = r.id()?;
             r.skip(4)?; // stack trace serial
             let class_id = r.id()?;
             let len = r.u4()? as usize;
-            Ok(HeapRecord::Instance { id, class_id, data: r.bytes(len)? })
+            Ok(Some(HeapRecord::Instance { id, class_id, data: r.bytes(len)? }))
         }
         0x22 => {
             let id = r.id()?;
@@ -320,7 +334,7 @@ fn read_sub_record<'a>(r: &mut Reader<'a>) -> Result<HeapRecord<'a>, HeapError> 
             let len = r.u4()?;
             let class_id = r.id()?;
             let size = (len as usize).checked_mul(usize::from(r.id_size())).ok_or_else(|| truncated(r.buf()))?;
-            Ok(HeapRecord::ObjectArray { id, class_id, len, data: r.bytes(size)? })
+            Ok(Some(HeapRecord::ObjectArray { id, class_id, len, data: r.bytes(size)? }))
         }
         0x23 => {
             let id = r.id()?;
@@ -331,7 +345,18 @@ fn read_sub_record<'a>(r: &mut Reader<'a>) -> Result<HeapRecord<'a>, HeapError> 
                 return Err(HeapError::UnknownType { ty: ty as u8, at: (r.pos() - 1) as u64 });
             }
             let size = (len as usize).checked_mul(ty.hprof_size(r.id_size())).ok_or_else(|| truncated(r.buf()))?;
-            Ok(HeapRecord::PrimitiveArray { id, ty, len, data: r.bytes(size)? })
+            Ok(Some(HeapRecord::PrimitiveArray { id, ty, len, data: r.bytes(size)? }))
+        }
+        // Android ART HPROF 1.0.3 PRIMITIVE_ARRAY_NODATA_DUMP (omits element payload bytes).
+        0xC3 => {
+            let id = r.id()?;
+            r.skip(4)?;
+            let len = r.u4()?;
+            let ty = read_type(r)?;
+            if ty == BasicType::Object {
+                return Err(HeapError::UnknownType { ty: ty as u8, at: (r.pos() - 1) as u64 });
+            }
+            Ok(Some(HeapRecord::PrimitiveArray { id, ty, len, data: &[] }))
         }
         tag => Err(HeapError::UnknownSubRecord { tag, at: at as u64 }),
     }
@@ -432,7 +457,8 @@ mod tests {
         assert!(matches!(parse_header(bad_size), Err(HeapError::UnsupportedIdSize(3))));
         assert!(matches!(parse_header(b"GIF89a"), Err(HeapError::NotHprof)));
         assert!(matches!(parse_header(b""), Err(HeapError::NotHprof)));
-        assert!(matches!(parse_header(b"JAVA PROFILE 1.0.3\0\0\0\0\x08"), Err(HeapError::NotHprof)));
+        assert!(matches!(parse_header(b"JAVA PROFILE 1.0.4\0\0\0\0\x08"), Err(HeapError::NotHprof)));
+        assert!(matches!(parse_header(b"JAVA PROFILE 1.0.3\0\0\0\0\x08"), Err(HeapError::Truncated { at: 23 })));
         assert!(matches!(parse_header(b"JAVA PROFILE 1.0.2\0\0\0"), Err(HeapError::Truncated { at: 21 })));
     }
 
@@ -941,5 +967,57 @@ mod tests {
                 let _ = record_at(&bytes, at, 8);
             }
         }
+    }
+
+    #[test]
+    fn parses_android_art_1_0_3_hprof_with_art_subrecords() {
+        let mut buf = Vec::new();
+        buf.extend_from_slice(b"JAVA PROFILE 1.0.3\0");
+        buf.extend_from_slice(&4u32.to_be_bytes()); // 4-byte IDs
+        buf.extend_from_slice(&1_700_000_000_000u64.to_be_bytes());
+
+        // Single HEAP_DUMP record containing ART 0xFE HEAP_DUMP_INFO, 0x89 interned root, and 0xC3 nodata prim array.
+        let mut seg = Vec::new();
+        // 0xFE HEAP_DUMP_INFO: u4 heap_type + u4 heap_name_id
+        seg.push(0xFE);
+        seg.extend_from_slice(&1u32.to_be_bytes());
+        seg.extend_from_slice(&10u32.to_be_bytes());
+        // 0x89 ROOT_INTERNED_STRING: u4 object_id
+        seg.push(0x89);
+        seg.extend_from_slice(&42u32.to_be_bytes());
+        // 0xC3 PRIMITIVE_ARRAY_NODATA_DUMP: u4 id, u4 trace, u4 len, u1 byte_type (8)
+        seg.push(0xC3);
+        seg.extend_from_slice(&99u32.to_be_bytes());
+        seg.extend_from_slice(&0u32.to_be_bytes());
+        seg.extend_from_slice(&1024u32.to_be_bytes());
+        seg.push(8u8);
+
+        buf.push(0x0C); // TAG_HEAP_DUMP
+        buf.extend_from_slice(&0u32.to_be_bytes());
+        buf.extend_from_slice(&(seg.len() as u32).to_be_bytes());
+        buf.extend_from_slice(&seg);
+
+        let header = parse_header(&buf).unwrap();
+        assert_eq!(header.version, "JAVA PROFILE 1.0.3");
+        assert_eq!(header.id_size, 4);
+
+        let mut seen_root = false;
+        let mut seen_nodata_array = false;
+        scan(&buf, &header, &mut |rec| {
+            if let Record::Heap { record, .. } = rec {
+                match record {
+                    HeapRecord::Root { id: 42, .. } => seen_root = true,
+                    HeapRecord::PrimitiveArray { id: 99, ty: BasicType::Byte, len: 1024, data } => {
+                        assert!(data.is_empty());
+                        seen_nodata_array = true;
+                    }
+                    _ => {}
+                }
+            }
+            Ok(())
+        })
+        .unwrap();
+        assert!(seen_root);
+        assert!(seen_nodata_array);
     }
 }

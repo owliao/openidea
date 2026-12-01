@@ -15,6 +15,7 @@ pub(crate) const SOURCES: &[(&str, &str)] = generators![
     // JVM
     "java",
     "kotlin",
+    "android",
     "spring-boot",
     "quarkus",
     "micronaut",

@@ -128,6 +128,14 @@ pub async fn android_ui_snapshot(serial: String) -> IdeResult<AndroidUiSnapshot>
     blocking(move || ide_android::adb_ui_snapshot(&serial, None)).await
 }
 
+/// Dumps an Android app's ART heap snapshot (`.hprof`) and pulls it locally for heap analysis.
+#[desktop_command(trust = trusted)]
+#[tauri::command]
+#[specta::specta]
+pub async fn android_dump_heap(serial: String, process: String) -> IdeResult<IpcPath> {
+    blocking(move || ide_android::adb_dump_heap(&serial, &process, None).map(IpcPath)).await
+}
+
 /// Runs a quick device control command (dark mode, layout bounds, keyevent) on `serial`.
 #[desktop_command(trust = trusted)]
 #[tauri::command]
@@ -310,6 +318,7 @@ ide_command::desktop_domain!(
     android_device_props,
     android_device_quick_control,
     android_devices,
+    android_dump_heap,
     android_emulator_stop,
     android_forward_jdwp,
     android_logcat,

@@ -299,6 +299,8 @@ export const commands = {
 	androidDeviceQuickControl: (serial: string, control: AndroidQuickControl) => typedError<null, IdeError>(__TAURI_INVOKE("android_device_quick_control", { serial, control })),
 	/**  Devices `adb` knows about, online ones first. */
 	androidDevices: () => typedError<AndroidDevice[], IdeError>(__TAURI_INVOKE("android_devices")),
+	/**  Dumps an Android app's ART heap snapshot (`.hprof`) and pulls it locally for heap analysis. */
+	androidDumpHeap: (serial: string, process: string) => typedError<IpcPath, IdeError>(__TAURI_INVOKE("android_dump_heap", { serial, process })),
 	/**  Stops a running Android emulator via `adb emu kill`. */
 	androidEmulatorStop: (serial: string) => typedError<null, IdeError>(__TAURI_INVOKE("android_emulator_stop", { serial })),
 	/**  Forwards a local TCP port to `jdwp:<pid>` on `serial` and returns the allocated port. */

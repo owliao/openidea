@@ -11776,5 +11776,15 @@
   "Could not open resource declaration": "无法打开资源声明",
   "Content desc": "内容描述",
   "Bounds": "边界",
-  "Flags": "标志"
+  "Flags": "标志",
+  "Dump Android App Heap (HPROF)": "抓取 Android 应用堆快照 (HPROF)",
+  "Select Android Process for Heap Dump": "选择要抓取堆快照的 Android 进程",
+  "Dumping heap for {procName}…": "正在为 {procName} 抓取堆快照…",
+  "Android heap dump opened": "已打开 Android 堆快照",
+  "Could not capture Android heap dump": "无法抓取 Android 堆快照",
+  "An Android Gradle application with Kotlin (Empty Views or Jetpack Compose).": "使用 Kotlin 的 Android Gradle 应用（空 Views 或 Jetpack Compose）。",
+  "Empty Views Activity": "空 Views Activity",
+  "Empty Compose Activity": "空 Compose Activity",
+  "Minimum SDK:": "最低 SDK：",
+  "Target SDK:": "目标 SDK："
 }

@@ -5046,5 +5046,15 @@
   "Could not open resource declaration": "Could not open resource declaration",
   "Content desc": "Content desc",
   "Bounds": "Bounds",
-  "Flags": "Flags"
+  "Flags": "Flags",
+  "Dump Android App Heap (HPROF)": "Dump Android App Heap (HPROF)",
+  "Select Android Process for Heap Dump": "Select Android Process for Heap Dump",
+  "Dumping heap for {procName}…": "Dumping heap for {procName}…",
+  "Android heap dump opened": "Android heap dump opened",
+  "Could not capture Android heap dump": "Could not capture Android heap dump",
+  "An Android Gradle application with Kotlin (Empty Views or Jetpack Compose).": "An Android Gradle application with Kotlin (Empty Views or Jetpack Compose).",
+  "Empty Views Activity": "Empty Views Activity",
+  "Empty Compose Activity": "Empty Compose Activity",
+  "Minimum SDK:": "Minimum SDK:",
+  "Target SDK:": "Target SDK:"
 }

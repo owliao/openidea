@@ -101,6 +101,7 @@ android_device_fs_push                       trusted            desktop      bin
 android_device_props                         trusted            desktop      bindings async
 android_device_quick_control                 trusted            desktop      bindings async
 android_devices                              trusted            desktop      bindings async
+android_dump_heap                            trusted            desktop      bindings async
 android_emulator_stop                        trusted            desktop      bindings async
 android_forward_jdwp                         trusted            desktop      bindings async
 android_lint_report                          always             project_host bindings async
