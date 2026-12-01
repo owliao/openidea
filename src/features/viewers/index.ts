@@ -35,6 +35,7 @@ import {
   isMarkdownRevision,
   isRstPath,
   isSvgPath,
+  isVectorDrawablePath,
   wantsHexView,
 } from "./fileKinds";
 import { ImageViewer, toggleChessboard, useImageViewers } from "./ImageViewer";
@@ -46,6 +47,8 @@ import { registerSvgLiveSource } from "./svg/live";
 import { registerRstLiveSource } from "./rst/live";
 import { rstModes, RstLayoutActions } from "./rst/RstLayoutActions";
 import { SvgLayoutActions, svgModes } from "./svg/SvgEditor";
+import { registerVectorDrawableLiveSource } from "./vectorDrawable/live";
+import { VectorDrawableLayoutActions, vectorDrawableModes } from "./vectorDrawable/VectorDrawableEditor";
 import { MarkdownLayoutActions } from "./markdown/MarkdownLayoutActions";
 import { canExtractImages, extractImages, EXTRACT_IMAGES, EXTRACT_IMAGES_TITLE } from "./markdown/extractImages";
 
@@ -84,15 +87,18 @@ function layoutTarget(arg: unknown): { tabId: string; set: (tabId: string, mode:
   if (typeof arg === "string") {
     const set = svgModes.useModes.getState().byTab[arg]
       ? svgModes.set
-      : rstModes.useModes.getState().byTab[arg]
-        ? rstModes.set
-        : setMarkdownMode;
+      : vectorDrawableModes.useModes.getState().byTab[arg]
+        ? vectorDrawableModes.set
+        : rstModes.useModes.getState().byTab[arg]
+          ? rstModes.set
+          : setMarkdownMode;
     return { tabId: arg, set };
   }
   const editor = activeEditor();
   const path = editor?.ctx.path ?? "";
   if (!editor?.tabId) return null;
   if (isSvgPath(path)) return { tabId: editor.tabId, set: svgModes.set };
+  if (isVectorDrawablePath(path)) return { tabId: editor.tabId, set: vectorDrawableModes.set };
   if (isRstPath(path)) return { tabId: editor.tabId, set: rstModes.set };
   if (isMarkdownPath(path) || useMarkdownModes.getState().byTab[editor.tabId])
     return { tabId: editor.tabId, set: setMarkdownMode };
@@ -197,6 +203,17 @@ export function activate(): () => void {
       useSourceHidden: svgModes.useSourceHidden,
     }),
     registerSvgLiveSource(),
+    registerTextEditorWrapper({
+      id: "viewers.vectorDrawable",
+      fallback: true,
+      matches: isVectorDrawablePath,
+      component: lazyComponent(() =>
+        import("./vectorDrawable/VectorDrawableEditor").then((m) => m.VectorDrawableEditor),
+      ),
+      tabActions: VectorDrawableLayoutActions,
+      useSourceHidden: vectorDrawableModes.useSourceHidden,
+    }),
+    registerVectorDrawableLiveSource(),
     registerTextEditorWrapper({
       id: "viewers.rst",
       matches: isRstPath,

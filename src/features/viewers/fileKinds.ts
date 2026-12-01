@@ -26,6 +26,8 @@ function extension(path: string): string {
 export const isImagePath = (path: string) => IMAGE_EXTENSIONS.has(extension(path));
 export const isSvgPath = (path: string) => extension(path) === "svg";
 export const isApkPath = (path: string) => APK_EXTENSIONS.has(extension(path));
+export const isVectorDrawablePath = (path: string) =>
+  extension(path) === "xml" && /\/res\/(?:drawable|mipmap)[^/]*\/[^/]+\.xml$/i.test(path.replace(/\\/g, "/"));
 
 /**
  * Whether `path` gets the Markdown preview under Settings › File Types.

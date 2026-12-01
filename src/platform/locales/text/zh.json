@@ -11762,5 +11762,9 @@
   "AAB protobuf manifests require bundletool; APK binary XML manifests are decoded automatically.": "AAB 的 protobuf 清单需要 bundletool；APK 的二进制 XML 清单会自动解码。",
   "Old Size": "旧大小",
   "New Size": "新大小",
-  "Delta": "变化量"
+  "Delta": "变化量",
+  "VectorDrawable editor layout": "VectorDrawable 编辑器布局",
+  "Not a VectorDrawable": "非 VectorDrawable 文件",
+  "Live preview is available for <vector> XML drawables.": "仅对 <vector> XML 矢量图提供实时预览。",
+  "Resize VectorDrawable preview": "调整 VectorDrawable 预览大小"
 }

@@ -5032,5 +5032,9 @@
   "AAB protobuf manifests require bundletool; APK binary XML manifests are decoded automatically.": "AAB protobuf manifests require bundletool; APK binary XML manifests are decoded automatically.",
   "Old Size": "Old Size",
   "New Size": "New Size",
-  "Delta": "Delta"
+  "Delta": "Delta",
+  "VectorDrawable editor layout": "VectorDrawable editor layout",
+  "Not a VectorDrawable": "Not a VectorDrawable",
+  "Live preview is available for <vector> XML drawables.": "Live preview is available for <vector> XML drawables.",
+  "Resize VectorDrawable preview": "Resize VectorDrawable preview"
 }
