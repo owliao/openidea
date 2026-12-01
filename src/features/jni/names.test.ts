@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { javaNativeAt, jniSymbolAt, mangleJni, unmangleJni } from "./names";
+import { javaNativeAt, jniSymbolAt, kotlinExternalAt, mangleJni, unmangleJni } from "./names";
 
 const FQN = "org.example.native_demo.NativeBridge.setPort";
 const SYMBOL = "Java_org_example_native_1demo_NativeBridge_setPort";
@@ -72,5 +72,29 @@ describe("caret detection", () => {
       from: CPP.indexOf("Java_org_example"),
       to: CPP.indexOf("Java_org_example") + SYMBOL.length,
     });
+  });
+
+  it("finds Kotlin external fun declarations in classes, companion objects and top-level files", () => {
+    const kotlin = `package org.example.native_demo
+
+class NativeBridge {
+    external fun computeHash(input: ByteArray): Int
+    companion object {
+        @JvmStatic
+        external fun setPort(port: Int)
+    }
+}
+`;
+    const h1 = kotlinExternalAt(kotlin, kotlin.indexOf("computeHash") + 2);
+    expect(h1?.fqn).toBe("org.example.native_demo.NativeBridge.computeHash");
+    expect(mangleJni(h1!.fqn)).toBe("Java_org_example_native_1demo_NativeBridge_computeHash");
+
+    const h2 = kotlinExternalAt(kotlin, kotlin.indexOf("setPort") + 2);
+    expect(h2?.fqn).toBe(FQN);
+    expect(mangleJni(h2!.fqn)).toBe(SYMBOL);
+
+    const topLevel = "package com.demo\nexternal fun ping(): Int\n";
+    const h3 = kotlinExternalAt(topLevel, topLevel.indexOf("ping") + 1, "/p/NativeOps.kt");
+    expect(h3?.fqn).toBe("com.demo.NativeOpsKt.ping");
   });
 });

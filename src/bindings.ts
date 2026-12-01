@@ -308,6 +308,10 @@ export const commands = {
 	androidProcessMap: (serial: string) => typedError<{ [key in number]: string }, IdeError>(__TAURI_INVOKE("android_process_map", { serial })),
 	/**  Removes a previously created local TCP forward (`adb forward --remove tcp:<port>`). */
 	androidRemoveForward: (serial: string, port: number) => typedError<null, IdeError>(__TAURI_INVOKE("android_remove_forward", { serial, port })),
+	/**  Resolves all Android resource declarations matching `(res_type, name)` in the open project. */
+	androidResolveResource: (resType: string, name: string) => typedError<AndroidResourceEntry[], IdeError>(__TAURI_INVOKE("android_resolve_resource", { resType, name })),
+	/**  Indexes all Android `res/` declarations in the open project (pure disk scan; safe in restricted mode). */
+	androidResources: () => typedError<AndroidResourceEntry[], IdeError>(__TAURI_INVOKE("android_resources")),
 	/**  Captures a PNG screenshot from `serial` and returns the saved file path. */
 	androidScreencap: (serial: string) => typedError<IpcPath, IdeError>(__TAURI_INVOKE("android_screencap", { serial })),
 	appBuildInfo: () => __TAURI_INVOKE<BuildInfo>("app_build_info"),
@@ -4430,6 +4434,23 @@ export type AndroidModuleKind = "application" | "library" | "dynamicFeature" | "
 
 /**  A quick control action executed on a connected Android device via `adb shell`. */
 export type AndroidQuickControl = { kind: "darkMode"; enabled: boolean } | { kind: "layoutBounds"; enabled: boolean } | { kind: "keyEvent"; keycode: number };
+
+/**  A single Android resource declaration located inside a project's `res/` directory. */
+export type AndroidResourceEntry = {
+	/**  Resource type (`string`, `color`, `dimen`, `style`, `id`, `layout`, `drawable`, `mipmap`, …). */
+	resType: string,
+	/**  Resource identifier (`app_name`, `activity_main`, `btn_submit`, …). */
+	name: string,
+	/**  Inline value when declared in `res/values*\/*.xml` (trimmed, capped for preview). */
+	value: string | null,
+	/**  Configuration qualifier (e.g. `""`, `"night"`, `"zh-rCN"`, `"hdpi"`). */
+	qualifier: string,
+	path: IpcPath,
+	/**  0-based line number. */
+	line: number,
+	/**  0-based UTF-16 column offset. */
+	col: number,
+};
 
 /**  Tools and installed packages found inside an Android SDK directory. */
 export type AndroidSdkInfo = {

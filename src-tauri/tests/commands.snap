@@ -104,6 +104,8 @@ android_forward_jdwp                         trusted            desktop      bin
 android_logcat                               trusted            desktop      bindings async
 android_process_map                          trusted            desktop      bindings async
 android_remove_forward                       trusted            desktop      bindings async
+android_resolve_resource                     always             project_host bindings async
+android_resources                            always             project_host bindings async
 android_screencap                            trusted            desktop      bindings async
 app_build_info                               always             desktop      bindings sync
 app_cancel_quit                              always             desktop      bindings sync

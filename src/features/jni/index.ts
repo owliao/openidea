@@ -19,6 +19,7 @@ import { gitRevisionOf } from "@/platform/virtualDocs";
 import {
   javaNativeAt,
   jniSymbolAt,
+  kotlinExternalAt,
   mangleJni,
   parseJava,
   scanJniSymbols,
@@ -34,6 +35,7 @@ const CPP_LANGUAGES = new Set(["c", "cpp", "objective-c", "objective-cpp"]);
 interface DocCache {
   text: string;
   java: boolean;
+  kotlin: boolean;
   cpp: boolean;
   tree?: Tree;
   symbols?: JniSymbolHit[];
@@ -43,7 +45,12 @@ function cacheOf(state: EditorState): DocCache {
   let cache = docCaches.get(state.doc);
   if (!cache) {
     const text = state.doc.toString();
-    cache = { text, java: text.includes("native"), cpp: text.includes("Java_") };
+    cache = {
+      text,
+      java: text.includes("native"),
+      kotlin: text.includes("external"),
+      cpp: text.includes("Java_"),
+    };
     docCaches.set(state.doc, cache);
   }
   return cache;
@@ -55,12 +62,19 @@ interface Hit {
   targets: () => Promise<JniTarget[]>;
 }
 
-function detect(language: string, state: EditorState, offset: number): Hit | null {
+function detect(language: string, state: EditorState, offset: number, path?: string): Hit | null {
   const cache = cacheOf(state);
   if (language === "java") {
     if (!cache.java) return null;
     const tree = (cache.tree ??= parseJava(cache.text));
     const method = javaNativeAt(cache.text, offset, tree);
+    if (!method) return null;
+    const symbol = mangleJni(method.fqn);
+    return { from: method.from, to: method.to, targets: () => findCppTargets(symbol) };
+  }
+  if (language === "kotlin") {
+    if (!cache.kotlin) return null;
+    const method = kotlinExternalAt(cache.text, offset, path);
     if (!method) return null;
     const symbol = mangleJni(method.fqn);
     return { from: method.from, to: method.to, targets: () => findCppTargets(symbol) };
@@ -99,7 +113,7 @@ export function activate(): () => void {
   const offProvider = registerNavigationProvider(async (view, offset) => {
     const doc = docOf(view);
     if (!doc || doc.virtual || gitRevisionOf(doc.path)) return null;
-    const hit = detect(doc.language, view.state, offset);
+    const hit = detect(doc.language, view.state, offset, doc.path);
     if (!hit) return null;
     const targets = await hit.targets();
     return targets.length ? { from: hit.from, to: hit.to, targets } : null;
@@ -108,10 +122,11 @@ export function activate(): () => void {
   const offContribution = registerEditorContribution({
     id: "jni.navigation",
     extensions: (ctx) => {
-      if (ctx.virtual || (ctx.language !== "java" && !CPP_LANGUAGES.has(ctx.language))) return [];
-      const canHandle = (state: EditorState, pos: number) => detect(ctx.language, state, pos) !== null;
+      if (ctx.virtual || (ctx.language !== "java" && ctx.language !== "kotlin" && !CPP_LANGUAGES.has(ctx.language)))
+        return [];
+      const canHandle = (state: EditorState, pos: number) => detect(ctx.language, state, pos, ctx.path) !== null;
       const definition: ContributedDefinition = async (view, pos) => {
-        const hit = detect(ctx.language, view.state, pos);
+        const hit = detect(ctx.language, view.state, pos, ctx.path);
         if (!hit) return false;
         const targets = await hit.targets();
         if (!targets.length) return false;

@@ -14,6 +14,7 @@ mod device_fs;
 mod ios;
 mod model;
 mod process;
+mod resources;
 mod sdk;
 
 pub use avd::*;
@@ -22,6 +23,7 @@ pub use device_ctl::*;
 pub use device_fs::*;
 pub use ios::{BootedSimulator, booted_simulators, parse_ndjson, parse_simulators, simulator_log};
 pub use model::*;
+pub use resources::*;
 pub use sdk::*;
 
 use ide_core::process::{own_group, prepare};

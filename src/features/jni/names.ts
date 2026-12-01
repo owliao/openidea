@@ -125,6 +125,80 @@ export function javaNativeAt(text: string, offset: number, tree?: Tree): NativeM
   };
 }
 
+const KOTLIN_EXTERNAL_FUN_RE = /\bexternal\b[^\n;{}]*\bfun\s+(?:<[^>]+>\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*\(/g;
+const KOTLIN_TYPE_RE =
+  /\b(?:(companion)\s+object(?:\s+([A-Za-z_][A-Za-z0-9_]*))?|(?:class|interface|object)\s+([A-Za-z_][A-Za-z0-9_]*))\b/;
+
+/** The Kotlin `external fun` declaration covering `offset`, if the caret is on its name. */
+export function kotlinExternalAt(text: string, offset: number, filePath?: string): NativeMethodHit | null {
+  const lineStart = text.lastIndexOf("\n", Math.max(0, offset - 1)) + 1;
+  const lineEndIdx = text.indexOf("\n", offset);
+  const lineEnd = lineEndIdx < 0 ? text.length : lineEndIdx;
+  const line = text.slice(lineStart, lineEnd);
+
+  KOTLIN_EXTERNAL_FUN_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  let hit: { name: string; from: number; to: number } | null = null;
+  while ((match = KOTLIN_EXTERNAL_FUN_RE.exec(line)) !== null) {
+    const name = match[1]!;
+    const relStart = match.index + match[0].lastIndexOf(name);
+    const from = lineStart + relStart;
+    const to = from + name.length;
+    if (offset >= from && offset <= to) {
+      hit = { name, from, to };
+      break;
+    }
+  }
+  if (!hit) return null;
+
+  const pkg = /^\s*package\s+([A-Za-z0-9_.`]+)/m.exec(text)?.[1]?.replace(/`/g, "") ?? "";
+
+  // Collect enclosing Kotlin class / object scopes by brace depth before the declaration.
+  const prefix = text.slice(0, lineStart);
+  const stack: Array<{ name: string; isCompanion: boolean }> = [];
+  let pending: { name: string; isCompanion: boolean } | null = null;
+  for (const rawLine of prefix.split("\n")) {
+    const stripped = rawLine.replace(/\/\/.*$/, "");
+    const typeMatch = KOTLIN_TYPE_RE.exec(stripped);
+    if (typeMatch) {
+      if (typeMatch[1]) {
+        pending = { name: typeMatch[2] || "Companion", isCompanion: true };
+      } else if (typeMatch[3]) {
+        pending = { name: typeMatch[3], isCompanion: false };
+      }
+    }
+    for (const ch of stripped) {
+      if (ch === "{") {
+        if (pending) {
+          stack.push(pending);
+          pending = null;
+        } else {
+          stack.push({ name: "", isCompanion: false });
+        }
+      } else if (ch === "}") {
+        stack.pop();
+      }
+    }
+  }
+
+  const prevWindow = text.slice(Math.max(0, lineStart - 120), hit.from);
+  const isJvmStatic = /@JvmStatic\b/.test(prevWindow);
+  const types = stack.filter((entry) => entry.name && !(isJvmStatic && entry.isCompanion)).map((entry) => entry.name);
+
+  if (!types.length && filePath) {
+    const base = filePath.split(/[\\/]/).pop()?.replace(/\.kt$/i, "");
+    if (base) types.push(`${base}Kt`);
+  }
+  if (!types.length) return null;
+
+  return {
+    name: hit.name,
+    from: hit.from,
+    to: hit.to,
+    fqn: [pkg, types.join("$"), hit.name].filter(Boolean).join("."),
+  };
+}
+
 /** All `Java_...` names in a document that start a function call/definition. */
 export function scanJniSymbols(text: string): JniSymbolHit[] {
   const out: JniSymbolHit[] = [];

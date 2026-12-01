@@ -6,7 +6,7 @@ import { call, commands, nextRequestId, type Location } from "@/platform/ipc";
 import { streamSearch } from "@/platform/textSearch";
 
 const CPP_FILE = /\.(?:c|cc|cpp|cxx|h|hh|hpp|hxx)$/i;
-const JAVA_FILE = /\.java$/i;
+const JVM_FILE = /\.(?:java|kt)$/i;
 const CPP_INCLUDE = ["*.c", "*.cc", "*.cpp", "*.cxx", "*.h", "*.hh", "*.hpp", "*.hxx"];
 
 export interface JniTarget extends Location {
@@ -87,16 +87,23 @@ export function findCppTargets(symbol: string): Promise<JniTarget[]> {
   });
 }
 
-/** `Java_pkg_Class_method` → the Java `native` declaration. */
+/** `Java_pkg_Class_method` → the Java `native` or Kotlin `external fun` declaration. */
 export function findJavaTargets(fqn: string, method: string): Promise<JniTarget[]> {
   return cached(`java:${fqn}.${method}`, async () => {
     const parts = fqn.split(".");
     const outerType = parts.at(-1)!.split("$")[0]!;
-    const suffix = `/${outerType}.java`;
-    const inClass = (path: string) => path.replace(/\\/g, "/").endsWith(suffix);
-    const fromIndex = (await fromSymbols(method, JAVA_FILE, method, 300)).filter((target) => inClass(target.path));
+    const ktStem = outerType.endsWith("Kt") ? outerType.slice(0, -2) : outerType;
+    const inClass = (path: string) => {
+      const norm = path.replace(/\\/g, "/");
+      return norm.endsWith(`/${outerType}.java`) || norm.endsWith(`/${outerType}.kt`) || norm.endsWith(`/${ktStem}.kt`);
+    };
+    const fromIndex = (await fromSymbols(method, JVM_FILE, method, 300)).filter((target) => inClass(target.path));
     if (fromIndex.length) return fromIndex;
     const name = method.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    return fromText(`\\bnative\\b[^\\n;{}]*\\b${name}\\s*\\(`, true, ["*.java"], 100, inClass);
+    const [javaHits, ktHits] = await Promise.all([
+      fromText(`\\bnative\\b[^\\n;{}]*\\b${name}\\s*\\(`, true, ["*.java"], 100, inClass),
+      fromText(`\\bexternal\\b[^\\n;{}]*\\bfun\\s+(?:<[^>]+>\\s+)?${name}\\s*\\(`, true, ["*.kt"], 100, inClass),
+    ]);
+    return [...javaHits, ...ktHits];
   });
 }

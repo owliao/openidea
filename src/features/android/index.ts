@@ -10,6 +10,7 @@ import { lazyComponent } from "@/ui";
 import { registerToolWindow } from "@/workbench/contributions";
 import { androidModulesOf, resetAndroidVariants, syncAndroidVariantsProject } from "@/workbench/androidVariants";
 import { attachDebuggerToAndroidProcess } from "./attachDebugger";
+import { registerAndroidResources } from "./resources";
 
 const ANDROID_WHEN = "projectOpen && android.project";
 
@@ -56,6 +57,7 @@ export function activate(): () => void {
 
   const unsubBuild = useBuildModel.subscribe(sync);
   const unsubProject = useProject.subscribe(sync);
+  const disposeResources = registerAndroidResources();
   const disposeActions = registerActions([
     {
       id: "android.reloadVariants",
@@ -88,6 +90,7 @@ export function activate(): () => void {
   return () => {
     unsubBuild();
     unsubProject();
+    disposeResources();
     disposeActions();
     for (const dispose of disposeToolWindows) dispose();
     disposeToolWindows = [];
