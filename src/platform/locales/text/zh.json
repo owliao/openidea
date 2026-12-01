@@ -11766,5 +11766,15 @@
   "VectorDrawable editor layout": "VectorDrawable 编辑器布局",
   "Not a VectorDrawable": "非 VectorDrawable 文件",
   "Live preview is available for <vector> XML drawables.": "仅对 <vector> XML 矢量图提供实时预览。",
-  "Resize VectorDrawable preview": "调整 VectorDrawable 预览大小"
+  "Resize VectorDrawable preview": "调整 VectorDrawable 预览大小",
+  "Layout Inspector": "布局检视器",
+  "Capturing…": "抓取中…",
+  "Capture": "抓取快照",
+  "Layout capture failed": "抓取布局快照失败",
+  "Click Capture to take a screenshot and inspect the live Android View / Compose hierarchy.": "点击“抓取快照”获取设备截图并检视实时 Android View / Compose 层级树。",
+  "Resource ID not found in project": "项目中未找到该资源 ID",
+  "Could not open resource declaration": "无法打开资源声明",
+  "Content desc": "内容描述",
+  "Bounds": "边界",
+  "Flags": "标志"
 }

@@ -322,6 +322,8 @@ export const commands = {
 	androidRunLint: (module: string, variant: string) => typedError<AndroidLintIssue[], IdeError>(__TAURI_INVOKE("android_run_lint", { module, variant })),
 	/**  Captures a PNG screenshot from `serial` and returns the saved file path. */
 	androidScreencap: (serial: string) => typedError<IpcPath, IdeError>(__TAURI_INVOKE("android_screencap", { serial })),
+	/**  Captures a combined screenshot + `uiautomator` UI hierarchy snapshot for Layout Inspector. */
+	androidUiSnapshot: (serial: string) => typedError<AndroidUiSnapshot, IdeError>(__TAURI_INVOKE("android_ui_snapshot", { serial })),
 	appBuildInfo: () => __TAURI_INVOKE<BuildInfo>("app_build_info"),
 	/**  A window vetoed the quit (user cancelled its unsaved-changes prompt). */
 	appCancelQuit: () => __TAURI_INVOKE<void>("app_cancel_quit"),
@@ -4523,6 +4525,32 @@ export type AndroidSystemImage = {
 	apiLevel: string,
 	tag: string,
 	abi: string,
+};
+
+/**  A single node in the Android UI hierarchy tree. */
+export type AndroidUiNode = {
+	id: number,
+	className: string,
+	resourceId: string,
+	text: string,
+	contentDesc: string,
+	packageName: string,
+	clickable: boolean,
+	enabled: boolean,
+	focused: boolean,
+	/**  `[left, top, right, bottom]` in device pixels. */
+	bounds: [number, number, number, number],
+	children: AndroidUiNode[],
+};
+
+/**  Combined screenshot + UI hierarchy snapshot for Layout Inspector. */
+export type AndroidUiSnapshot = {
+	serial: string,
+	/**  Standard base64-encoded PNG bytes (without `data:` prefix). */
+	screenshotBase64: string,
+	width: number,
+	height: number,
+	root: AndroidUiNode | null,
 };
 
 /**  One Android build variant (product flavors + build type, e.g. `debug`, `freeRelease`). */

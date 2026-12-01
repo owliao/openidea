@@ -1,0 +1,160 @@
+.root {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  color: var(--fg);
+  font-size: var(--fs-ui);
+}
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.deviceSelect {
+  flex: 1;
+  min-width: 100px;
+}
+
+.btn {
+  all: unset;
+  padding: 3px 8px;
+  border-radius: var(--radius-small);
+  border: 1px solid var(--border);
+  font-size: var(--fs-small);
+  color: var(--fg-secondary);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.btn:hover:not(:disabled) {
+  background: var(--bg-toolbar-hover);
+  color: var(--fg);
+}
+
+.btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.canvasWrap {
+  flex: 0 0 44%;
+  min-height: 160px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-editor);
+  overflow: hidden;
+}
+
+.screenStage {
+  position: relative;
+  max-height: 100%;
+  max-width: 100%;
+  display: inline-flex;
+}
+
+.screenImg {
+  display: block;
+  max-height: 100%;
+  max-width: 100%;
+  object-fit: contain;
+  border: 1px solid var(--border);
+  user-select: none;
+}
+
+.overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  cursor: crosshair;
+}
+
+.treeWrap {
+  flex: 1;
+  min-height: 100px;
+  overflow: auto;
+  border-bottom: 1px solid var(--border);
+  padding: 4px 0;
+}
+
+.treeRow {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  cursor: pointer;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: var(--fs-small);
+}
+
+.treeRow:hover {
+  background: var(--bg-hover);
+}
+
+.treeRowSelected {
+  background: var(--bg-selected);
+}
+
+.resId {
+  color: var(--link);
+}
+
+.nodeText {
+  color: var(--fg-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.attrs {
+  flex: 0 0 auto;
+  max-height: 165px;
+  overflow: auto;
+  padding: 6px 8px;
+  background: var(--bg-island);
+  font-size: var(--fs-small);
+}
+
+.attrGrid {
+  display: grid;
+  grid-template-columns: 92px 1fr;
+  gap: 3px 8px;
+}
+
+.attrKey {
+  color: var(--fg-secondary);
+}
+
+.attrVal {
+  font-family: var(--font-mono);
+  word-break: break-all;
+}
+
+.linkBtn {
+  all: unset;
+  color: var(--link);
+  text-decoration: underline;
+  cursor: pointer;
+  font-family: var(--font-mono);
+}
+
+.linkBtn:hover {
+  color: var(--link-hover);
+}

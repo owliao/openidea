@@ -3,7 +3,7 @@
 use crate::state::AppState;
 use ide_android::{
     AndroidAvd, AndroidDebugProcess, AndroidDevice, AndroidDeviceProps, AndroidQuickControl, AndroidSystemImage,
-    BootedSimulator, DeviceFileEntry, LogcatLine,
+    AndroidUiSnapshot, BootedSimulator, DeviceFileEntry, LogcatLine,
 };
 use ide_command::desktop_command;
 use ide_core::ipc_path::IpcPath;
@@ -118,6 +118,14 @@ pub async fn android_adb_disconnect(host_port: String) -> IdeResult<String> {
 #[specta::specta]
 pub async fn android_screencap(serial: String) -> IdeResult<IpcPath> {
     blocking(move || ide_android::adb_screencap(&serial, None, None).map(IpcPath)).await
+}
+
+/// Captures a combined screenshot + `uiautomator` UI hierarchy snapshot for Layout Inspector.
+#[desktop_command(trust = trusted)]
+#[tauri::command]
+#[specta::specta]
+pub async fn android_ui_snapshot(serial: String) -> IdeResult<AndroidUiSnapshot> {
+    blocking(move || ide_android::adb_ui_snapshot(&serial, None)).await
 }
 
 /// Runs a quick device control command (dark mode, layout bounds, keyevent) on `serial`.
@@ -308,6 +316,7 @@ ide_command::desktop_domain!(
     android_process_map,
     android_remove_forward,
     android_screencap,
+    android_ui_snapshot,
     ios_booted_simulators,
     ios_simulator_log
 );

@@ -49,6 +49,14 @@ export function activate(): () => void {
           order: 33,
           component: lazyComponent(() => import("./DeviceExplorerView").then((m) => m.DeviceExplorerView)),
         }),
+        registerToolWindow({
+          id: "android-layout-inspector",
+          title: "Layout Inspector",
+          icon: "layout",
+          anchor: "right",
+          order: 34,
+          component: lazyComponent(() => import("./LayoutInspectorView").then((m) => m.LayoutInspectorView)),
+        }),
       ];
     } else if (!hasAndroid && disposeToolWindows.length > 0) {
       for (const dispose of disposeToolWindows) dispose();

@@ -111,6 +111,7 @@ android_resolve_resource                     always             project_host bin
 android_resources                            always             project_host bindings async
 android_run_lint                             trusted            project_host bindings async
 android_screencap                            trusted            desktop      bindings async
+android_ui_snapshot                          trusted            desktop      bindings async
 app_build_info                               always             desktop      bindings sync
 app_cancel_quit                              always             desktop      bindings sync
 app_check_update                             always             desktop      bindings async

@@ -5036,5 +5036,15 @@
   "VectorDrawable editor layout": "VectorDrawable editor layout",
   "Not a VectorDrawable": "Not a VectorDrawable",
   "Live preview is available for <vector> XML drawables.": "Live preview is available for <vector> XML drawables.",
-  "Resize VectorDrawable preview": "Resize VectorDrawable preview"
+  "Resize VectorDrawable preview": "Resize VectorDrawable preview",
+  "Layout Inspector": "Layout Inspector",
+  "Capturing…": "Capturing…",
+  "Capture": "Capture",
+  "Layout capture failed": "Layout capture failed",
+  "Click Capture to take a screenshot and inspect the live Android View / Compose hierarchy.": "Click Capture to take a screenshot and inspect the live Android View / Compose hierarchy.",
+  "Resource ID not found in project": "Resource ID not found in project",
+  "Could not open resource declaration": "Could not open resource declaration",
+  "Content desc": "Content desc",
+  "Bounds": "Bounds",
+  "Flags": "Flags"
 }
