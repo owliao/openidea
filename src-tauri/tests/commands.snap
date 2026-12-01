@@ -84,6 +84,8 @@ analysis_locate_duplicates                   always             project_host bin
 android_adb_connect                          trusted            desktop      bindings async
 android_adb_disconnect                       trusted            desktop      bindings async
 android_adb_pair                             trusted            desktop      bindings async
+android_apk_diff                             always             project_host bindings async
+android_apk_inspect                          always             project_host bindings async
 android_avd_create                           trusted            desktop      bindings async
 android_avd_delete                           trusted            desktop      bindings async
 android_avd_launch                           trusted            desktop      bindings async

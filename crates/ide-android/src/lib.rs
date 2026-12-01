@@ -7,6 +7,7 @@
 //!
 //! Every function blocks; callers run them off the UI / command threads.
 
+mod apk;
 mod avd;
 mod deploy;
 mod device_ctl;
@@ -18,6 +19,7 @@ mod process;
 mod resources;
 mod sdk;
 
+pub use apk::*;
 pub use avd::*;
 pub use deploy::*;
 pub use device_ctl::*;

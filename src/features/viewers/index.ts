@@ -22,11 +22,14 @@ import {
   type EditorInput,
 } from "@/workbench/contributions";
 import {
+  APK_KIND,
   BINARY_KIND,
   IMAGE_KIND,
+  apkInput,
   associatedApplication,
   binaryInput,
   imageInput,
+  isApkPath,
   isImagePath,
   isMarkdownPath,
   isMarkdownRevision,
@@ -141,6 +144,12 @@ export function activate(): () => void {
     }),
     registerEditorKind({ kind: IMAGE_KIND, component: ImageViewer, title: titleOf, icon: iconOf }),
     registerEditorKind({ kind: BINARY_KIND, component: HexViewer, title: titleOf, icon: iconOf }),
+    registerEditorKind({
+      kind: APK_KIND,
+      component: lazyComponent(() => import("./apk/ApkAnalyzerView").then((m) => m.ApkAnalyzerView)),
+      title: titleOf,
+      icon: iconOf,
+    }),
     registerFileEditorProvider({
       id: "viewers.image",
       order: 10,
@@ -148,6 +157,11 @@ export function activate(): () => void {
         isImagePath(path) && !textEditorWrapperFor(useTextEditorWrappers.getState().wrappers, path)
           ? imageInput(path)
           : null,
+    }),
+    registerFileEditorProvider({
+      id: "viewers.apk",
+      order: 15,
+      resolve: (path) => (isApkPath(path) ? apkInput(path) : null),
     }),
     registerFileEditorProvider({
       id: "viewers.hex",

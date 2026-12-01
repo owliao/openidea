@@ -9,8 +9,10 @@ import { repositoryPath } from "@/features/vcs/repositoryPaths";
 
 export const IMAGE_KIND = "image";
 export const BINARY_KIND = "binary";
+export const APK_KIND = "apk";
 
 const IMAGE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "gif", "webp", "svg", "ico", "bmp", "avif"]);
+const APK_EXTENSIONS = new Set(["apk", "aab"]);
 const MARKDOWN_EXTENSIONS = new Set(["md", "markdown", "mdown", "mkd", "mkdn", "mdwn"]);
 const RST_EXTENSIONS = new Set(["rst"]);
 const MARKDOWN_SOURCE_EXTENSIONS = new Set([...MARKDOWN_EXTENSIONS, "mdx", "ronn", "workbook"]);
@@ -23,6 +25,7 @@ function extension(path: string): string {
 
 export const isImagePath = (path: string) => IMAGE_EXTENSIONS.has(extension(path));
 export const isSvgPath = (path: string) => extension(path) === "svg";
+export const isApkPath = (path: string) => APK_EXTENSIONS.has(extension(path));
 
 /**
  * Whether `path` gets the Markdown preview under Settings › File Types.
@@ -58,6 +61,7 @@ export function associatedApplication(
 }
 
 export const imageInput = (path: string): EditorInput => ({ kind: IMAGE_KIND, key: `image:${path}`, path });
+export const apkInput = (path: string): EditorInput => ({ kind: APK_KIND, key: `apk:${path}`, path });
 
 export interface BinaryInputData {
   size: number;

@@ -265,6 +265,10 @@ export const commands = {
 	androidAdbDisconnect: (hostPort: string) => typedError<string, IdeError>(__TAURI_INVOKE("android_adb_disconnect", { hostPort })),
 	/**  Pairs with an Android 11+ device over Wi-Fi (`adb pair <host:port> <code>`). */
 	androidAdbPair: (hostPort: string, code: string) => typedError<string, IdeError>(__TAURI_INVOKE("android_adb_pair", { hostPort, code })),
+	/**  Compares two `.apk` or `.aab` archives entry-by-entry. */
+	androidApkDiff: (oldPath: string, newPath: string) => typedError<ApkDiff, IdeError>(__TAURI_INVOKE("android_apk_diff", { oldPath, newPath })),
+	/**  Inspects an `.apk` or `.aab` archive on disk (ZIP size breakdown, DEX stats, AXML Manifest). */
+	androidApkInspect: (path: string) => typedError<ApkAnalysis, IdeError>(__TAURI_INVOKE("android_apk_inspect", { path })),
 	/**  Creates a new Android Virtual Device via `avdmanager create avd`. */
 	androidAvdCreate: (name: string, systemImage: string, device: string | null) => typedError<null, IdeError>(__TAURI_INVOKE("android_avd_create", { name, systemImage, device })),
 	/**  Deletes an AVD (`<name>.ini` and `<name>.avd/`). */
@@ -4554,6 +4558,78 @@ export type AndroidVariant_Serialize = {
 	assembleTask: string,
 	/**  Whether this variant is debuggable. */
 	debuggable: boolean,
+};
+
+/**  Full analysis summary of an `.apk` or `.aab` archive. */
+export type ApkAnalysis = {
+	path: string,
+	isAab: boolean,
+	fileSize: number,
+	totalRawSize: number,
+	totalCompressedSize: number,
+	entryCount: number,
+	categories: ApkCategorySummary[],
+	entries: ApkEntry[],
+	dexFiles: ApkDexSummary[],
+	manifest: ApkManifestSummary,
+};
+
+export type ApkCategorySummary = {
+	category: string,
+	rawSize: number,
+	compressedSize: number,
+	fileCount: number,
+};
+
+export type ApkDexPackage = {
+	name: string,
+	classCount: number,
+	methodCount: number,
+};
+
+export type ApkDexSummary = {
+	name: string,
+	rawSize: number,
+	methodCount: number,
+	classCount: number,
+	fieldCount: number,
+	stringCount: number,
+	packages: ApkDexPackage[],
+};
+
+export type ApkDiff = {
+	oldPath: string,
+	newPath: string,
+	oldSize: number,
+	newSize: number,
+	sizeDelta: number,
+	entries: ApkDiffEntry[],
+};
+
+export type ApkDiffEntry = {
+	path: string,
+	oldSize: number,
+	newSize: number,
+	delta: number,
+	/**  `"added"`, `"removed"`, or `"modified"`. */
+	status: string,
+};
+
+export type ApkEntry = {
+	path: string,
+	category: string,
+	rawSize: number,
+	compressedSize: number,
+};
+
+export type ApkManifestSummary = {
+	packageName: string | null,
+	versionName: string | null,
+	versionCode: string | null,
+	minSdk: string | null,
+	targetSdk: string | null,
+	permissions: string[],
+	xml: string | null,
 };
 
 export type AppInfo = {

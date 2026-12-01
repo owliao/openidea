@@ -3,7 +3,7 @@
 //! (`openidea-server`) windows work identically.
 
 use crate::Host;
-use ide_android::{AndroidLintIssue, AndroidResourceEntry};
+use ide_android::{AndroidLintIssue, AndroidResourceEntry, ApkAnalysis, ApkDiff};
 use ide_command::command;
 use ide_core::process::prepare;
 use ide_core::{IdeError, IdeResult};
@@ -94,9 +94,24 @@ pub async fn android_run_lint(
     .await
 }
 
+/// Inspects an `.apk` or `.aab` archive on disk (ZIP size breakdown, DEX stats, AXML Manifest).
+#[command(trust = always)]
+pub async fn android_apk_inspect(_host: &Host, path: String) -> IdeResult<ApkAnalysis> {
+    super::blocking(move || ide_android::inspect_apk(std::path::Path::new(&path))).await
+}
+
+/// Compares two `.apk` or `.aab` archives entry-by-entry.
+#[command(trust = always)]
+pub async fn android_apk_diff(_host: &Host, old_path: String, new_path: String) -> IdeResult<ApkDiff> {
+    super::blocking(move || ide_android::compare_apks(std::path::Path::new(&old_path), std::path::Path::new(&new_path)))
+        .await
+}
+
 ide_command::domain!(
     android: android_resources,
     android_resolve_resource,
     android_lint_report,
-    android_run_lint
+    android_run_lint,
+    android_apk_inspect,
+    android_apk_diff
 );
