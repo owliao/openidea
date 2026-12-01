@@ -259,8 +259,14 @@ export const commands = {
 	agentUnsubscribe: (subscriber: string) => typedError<null, IdeError>(__TAURI_INVOKE("agent_unsubscribe", { subscriber })),
 	/**  Locate Duplicates over the files of `scope`. */
 	analysisLocateDuplicates: (request: RequestId, scope: SearchScope, options: DuplicateOptions) => typedError<DuplicatesReport, IdeError>(__TAURI_INVOKE("analysis_locate_duplicates", { request, scope, options })),
+	/**  Launches an Android Virtual Device in its own process group. */
+	androidAvdLaunch: (name: string, coldBoot: boolean) => typedError<null, IdeError>(__TAURI_INVOKE("android_avd_launch", { name, coldBoot })),
+	/**  Configured Android Virtual Devices (`~/.android/avd/*.ini`). */
+	androidAvds: () => typedError<AndroidAvd[], IdeError>(__TAURI_INVOKE("android_avds")),
 	/**  Devices `adb` knows about, online ones first. */
 	androidDevices: () => typedError<AndroidDevice[], IdeError>(__TAURI_INVOKE("android_devices")),
+	/**  Stops a running Android emulator via `adb emu kill`. */
+	androidEmulatorStop: (serial: string) => typedError<null, IdeError>(__TAURI_INVOKE("android_emulator_stop", { serial })),
 	/**
 	 *  Follows `serial`'s log until the request is cancelled, in batches of lines.
 	 *  `clear` empties the device's buffers first.
@@ -4299,6 +4305,20 @@ export type AmendTarget = {
 	head: HistoryTip,
 	/**  Remote-tracking branch names protected from history rewrites. */
 	protectedBranches?: string[],
+};
+
+/**  An Android Virtual Device configured under `~/.android/avd/`. */
+export type AndroidAvd = {
+	/**  AVD name passed to `emulator -avd <name>`. */
+	name: string,
+	/**  Human-readable display name (`avd.ini.displayname`), falling back to `name`. */
+	displayName: string,
+	/**  System image target or API level (e.g. `android-36`, `android-35`). */
+	apiLevel: string | null,
+	/**  CPU ABI (`arm64-v8a`, `x86_64`, …). */
+	abi: string | null,
+	/**  Hardware profile (`pixel_9`, …). */
+	deviceName: string | null,
 };
 
 /**  One entry of `adb devices -l`. */

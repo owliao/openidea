@@ -6,6 +6,7 @@ import { useTx } from "@/platform/i18n";
 import { shortcutLabel } from "@/platform/keymap";
 import { runExecutors, useRunExecutors, useDebugRunSessions } from "@/workbench/contributions";
 import { configIcon } from "./configs";
+import { AndroidDeviceChooser } from "./AndroidDeviceChooser";
 import { FlutterDeviceChooser } from "./FlutterDeviceChooser";
 import { IosSimulatorChooser } from "./IosSimulatorChooser";
 import { useRemoteLabel } from "./remote";
@@ -63,6 +64,7 @@ export function RunWidget() {
 
   return (
     <div className={styles.widget}>
+      <AndroidDeviceChooser />
       <FlutterDeviceChooser />
       <IosSimulatorChooser />
       <BarButton

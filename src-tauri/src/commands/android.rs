@@ -1,7 +1,7 @@
 //! Logcat tool window: Android devices, iOS Simulators and their logs (`ide-android`).
 
 use crate::state::AppState;
-use ide_android::{AndroidDevice, BootedSimulator, LogcatLine};
+use ide_android::{AndroidAvd, AndroidDevice, BootedSimulator, LogcatLine};
 use ide_command::desktop_command;
 use ide_core::{IdeError, IdeResult, RequestId};
 use tauri::State;
@@ -17,6 +17,30 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> IdeResult<T> + Send + '
 #[specta::specta]
 pub async fn android_devices() -> IdeResult<Vec<AndroidDevice>> {
     blocking(ide_android::devices).await
+}
+
+/// Configured Android Virtual Devices (`~/.android/avd/*.ini`).
+#[desktop_command(trust = outside_restricted)]
+#[tauri::command]
+#[specta::specta]
+pub async fn android_avds() -> IdeResult<Vec<AndroidAvd>> {
+    blocking(|| Ok(ide_android::list_avds())).await
+}
+
+/// Launches an Android Virtual Device in its own process group.
+#[desktop_command(trust = trusted)]
+#[tauri::command]
+#[specta::specta]
+pub async fn android_avd_launch(name: String, cold_boot: bool) -> IdeResult<()> {
+    blocking(move || ide_android::launch_avd(&name, cold_boot, None)).await
+}
+
+/// Stops a running Android emulator via `adb emu kill`.
+#[desktop_command(trust = trusted)]
+#[tauri::command]
+#[specta::specta]
+pub async fn android_emulator_stop(serial: String) -> IdeResult<()> {
+    blocking(move || ide_android::stop_emulator(&serial, None)).await
 }
 
 /// Follows `serial`'s log until the request is cancelled, in batches of lines.
@@ -71,4 +95,12 @@ pub async fn ios_simulator_log(
     result
 }
 
-ide_command::desktop_domain!(android_devices, android_logcat, ios_booted_simulators, ios_simulator_log);
+ide_command::desktop_domain!(
+    android_avd_launch,
+    android_avds,
+    android_devices,
+    android_emulator_stop,
+    android_logcat,
+    ios_booted_simulators,
+    ios_simulator_log
+);

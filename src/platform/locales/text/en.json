@@ -4884,5 +4884,16 @@
   "Open an Android Gradle project or reload Gradle to detect build variants.": "Open an Android Gradle project or reload Gradle to detect build variants.",
   "Dynamic Feature": "Dynamic Feature",
   "Android": "Android",
-  "Select build variant for {path}": "Select build variant for {path}"
+  "Select build variant for {path}": "Select build variant for {path}",
+  "Android Device": "Android Device",
+  "Android Device: {label}": "Android Device: {label}",
+  "Running Devices": "Running Devices",
+  "Available AVDs": "Available AVDs",
+  "Cold Boot": "Cold Boot",
+  "Stop Emulator": "Stop Emulator",
+  "Refresh Devices": "Refresh Devices",
+  "Open Logcat": "Open Logcat",
+  "Android devices unavailable": "Android devices unavailable",
+  "No devices or AVDs found": "No devices or AVDs found",
+  "Could not stop {label}": "Could not stop {label}"
 }

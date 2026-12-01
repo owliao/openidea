@@ -500,6 +500,7 @@ const ICONS = {
   "toolwindow-profiler": "toolwindows/profiler",
   "toolwindow-logcat": "openidea/fileTypes/log",
   "toolwindow-build-variants": "openidea/general/layers",
+  "android-device": "openidea/general/device",
   "toolwindow-flutter-inspector": "flutter/inspector",
   "toolwindow-flutter-devtools": "flutter/devTools",
   "toolwindow-flutter-deep-links": "flutter/deepLinks",
