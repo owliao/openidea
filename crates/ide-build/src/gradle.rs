@@ -51,6 +51,70 @@ pub struct GradleProject {
     /// `:buildSrc`); null for the opened build.
     #[serde(default)]
     pub build: Option<String>,
+    /// Android Gradle Plugin metadata when this project applies an Android plugin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub android: Option<AndroidModuleInfo>,
+}
+
+/// Kind of Android Gradle Plugin module.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum AndroidModuleKind {
+    #[default]
+    Application,
+    Library,
+    DynamicFeature,
+    Test,
+}
+
+/// One Android build variant (product flavors + build type, e.g. `debug`, `freeRelease`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AndroidVariant {
+    /// Variant name as AGP reports it (`debug`, `release`, `freeDebug`).
+    pub name: String,
+    /// Build type name (`debug`, `release`).
+    pub build_type: String,
+    /// Product flavor names in dimension order (empty when no flavors).
+    #[serde(default)]
+    pub flavors: Vec<String>,
+    /// Effective applicationId for application/test variants, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub application_id: Option<String>,
+    /// Gradle assemble task name (`assembleDebug`, `assembleFreeRelease`).
+    pub assemble_task: String,
+    /// Whether this variant is debuggable.
+    #[serde(default)]
+    pub debuggable: bool,
+}
+
+/// Android Gradle Plugin metadata of a Gradle module (from Gradle sync, or inferred statically
+/// from its build script before the first sync).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AndroidModuleInfo {
+    pub kind: AndroidModuleKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub namespace: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub application_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub compile_sdk: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub min_sdk: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub target_sdk: Option<u32>,
+    #[serde(default)]
+    pub variants: Vec<AndroidVariant>,
+    /// Default active variant (`debug`, or the first debuggable variant, or the first variant).
+    pub default_variant: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -320,7 +384,249 @@ pub fn default_tasks(is_root: bool, script: &str) -> Vec<GradleTask> {
     if script.contains("org.springframework.boot") {
         out.extend([task("application", "bootRun"), task("build", "bootJar")]);
     }
+    if detect_android_kind(script).is_some() {
+        for t in ["assembleDebug", "assembleRelease", "clean"] {
+            if !out.iter().any(|existing| existing.name == t) {
+                out.push(task("build", t));
+            }
+        }
+        out.extend([
+            task("install", "installDebug"),
+            task("verification", "testDebugUnitTest"),
+            task("verification", "lintDebug"),
+        ]);
+    }
     out
+}
+
+fn capitalize_ascii(s: &str) -> String {
+    let mut chars = s.chars();
+    match chars.next() {
+        Some(first) => first.to_ascii_uppercase().to_string() + chars.as_str(),
+        None => String::new(),
+    }
+}
+
+/// Detects an Android Gradle Plugin kind from a comment-stripped build script.
+fn detect_android_kind(script: &str) -> Option<AndroidModuleKind> {
+    if script.contains("com.android.application")
+        || script.contains("plugins.android.application")
+        || script.contains("plugins.androidApplication")
+    {
+        return Some(AndroidModuleKind::Application);
+    }
+    if script.contains("com.android.library")
+        || script.contains("plugins.android.library")
+        || script.contains("plugins.androidLibrary")
+    {
+        return Some(AndroidModuleKind::Library);
+    }
+    if script.contains("com.android.dynamic-feature")
+        || script.contains("plugins.android.dynamic.feature")
+        || script.contains("plugins.androidDynamicFeature")
+    {
+        return Some(AndroidModuleKind::DynamicFeature);
+    }
+    if script.contains("com.android.test")
+        || script.contains("plugins.android.test")
+        || script.contains("plugins.androidTest")
+    {
+        return Some(AndroidModuleKind::Test);
+    }
+    None
+}
+
+fn extract_string_prop(script: &str, key: &str) -> Option<String> {
+    for line in script.lines() {
+        let trimmed = line.trim();
+        let Some(rest) = trimmed.strip_prefix(key) else { continue };
+        let Some(first) = rest.chars().next() else { continue };
+        if first.is_alphanumeric() || first == '_' {
+            continue;
+        }
+        let rest = rest.trim_start();
+        let rest = rest.strip_prefix('=').map(str::trim_start).unwrap_or(rest);
+        if let Some(val) = literals(rest).into_iter().next()
+            && !val.is_empty()
+            && !val.contains('$')
+        {
+            return Some(val);
+        }
+    }
+    None
+}
+
+fn extract_u32_prop(script: &str, keys: &[&str]) -> Option<u32> {
+    for line in script.lines() {
+        let trimmed = line.trim();
+        for key in keys {
+            let Some(rest) = trimmed.strip_prefix(key) else { continue };
+            let Some(first) = rest.chars().next() else { continue };
+            if first.is_alphanumeric() || first == '_' {
+                continue;
+            }
+            let rest = rest.trim_start();
+            let rest = rest.strip_prefix('=').or_else(|| rest.strip_prefix('(')).map(str::trim_start).unwrap_or(rest);
+            let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+            if let Ok(n) = digits.parse::<u32>() {
+                return Some(n);
+            }
+        }
+    }
+    None
+}
+
+fn extract_block_body<'a>(script: &'a str, name: &str) -> Option<&'a str> {
+    let mut from = 0;
+    while let Some(i) = script[from..].find(name) {
+        let at = from + i;
+        from = at + name.len();
+        let before_ok = at == 0 || !script[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_');
+        if !before_ok {
+            continue;
+        }
+        let after = script[from..].trim_start();
+        let Some(open_rel) = after.strip_prefix('{') else { continue };
+        let start = script.len() - open_rel.len();
+        let mut depth = 1usize;
+        for (offset, ch) in open_rel.char_indices() {
+            match ch {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(&script[start..start + offset]);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    None
+}
+
+fn extract_named_children(block: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut depth = 0usize;
+    for line in block.lines() {
+        let trimmed = line.trim();
+        if depth == 0 && trimmed.contains('{') {
+            let head = trimmed.split('{').next().unwrap_or_default().trim();
+            let candidate = if let Some(rest) = head
+                .strip_prefix("create")
+                .or_else(|| head.strip_prefix("register"))
+                .or_else(|| head.strip_prefix("named"))
+                .or_else(|| head.strip_prefix("getByName"))
+                .or_else(|| head.strip_prefix("maybeCreate"))
+            {
+                literals(rest).into_iter().next()
+            } else if !head.is_empty()
+                && head.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                && !matches!(head, "all" | "configureEach" | "defaultConfig")
+            {
+                Some(head.to_owned())
+            } else {
+                None
+            };
+            if let Some(name) = candidate
+                && !name.is_empty()
+                && !names.contains(&name)
+            {
+                names.push(name);
+            }
+        }
+        for ch in trimmed.chars() {
+            match ch {
+                '{' => depth += 1,
+                '}' => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+        }
+    }
+    names
+}
+
+/// Statically infers Android module metadata from `build.gradle(.kts)` and `pdir` before Gradle runs.
+pub fn parse_android_module(script: &str, pdir: &Path) -> Option<AndroidModuleInfo> {
+    let clean = strip_comments(script);
+    let kind = detect_android_kind(&clean).or_else(|| {
+        let has_android_block = extract_block_body(&clean, "android").is_some();
+        let has_manifest = pdir.join("src/main/AndroidManifest.xml").is_file();
+        (has_android_block && has_manifest).then(|| {
+            if extract_string_prop(&clean, "applicationId").is_some() {
+                AndroidModuleKind::Application
+            } else {
+                AndroidModuleKind::Library
+            }
+        })
+    })?;
+
+    let namespace = extract_string_prop(&clean, "namespace");
+    let application_id = extract_string_prop(&clean, "applicationId");
+    let compile_sdk = extract_string_prop(&clean, "compileSdkVersion")
+        .or_else(|| extract_u32_prop(&clean, &["compileSdk", "compileSdkVersion"]).map(|v| format!("android-{v}")));
+    let min_sdk = extract_u32_prop(&clean, &["minSdk", "minSdkVersion"]);
+    let target_sdk = extract_u32_prop(&clean, &["targetSdk", "targetSdkVersion"]);
+
+    let mut build_types = vec!["debug".to_owned(), "release".to_owned()];
+    if let Some(bt_block) = extract_block_body(&clean, "buildTypes") {
+        for name in extract_named_children(bt_block) {
+            if !build_types.contains(&name) {
+                build_types.push(name);
+            }
+        }
+    }
+
+    let flavors: Vec<String> =
+        extract_block_body(&clean, "productFlavors").map(extract_named_children).unwrap_or_default();
+
+    let mut variants = Vec::new();
+    let app_id_for_variant = matches!(kind, AndroidModuleKind::Application | AndroidModuleKind::Test);
+    if flavors.is_empty() {
+        for bt in &build_types {
+            variants.push(AndroidVariant {
+                name: bt.clone(),
+                build_type: bt.clone(),
+                flavors: Vec::new(),
+                application_id: app_id_for_variant.then(|| application_id.clone()).flatten(),
+                assemble_task: format!("assemble{}", capitalize_ascii(bt)),
+                debuggable: bt == "debug",
+            });
+        }
+    } else {
+        for flavor in &flavors {
+            for bt in &build_types {
+                let name = format!("{flavor}{}", capitalize_ascii(bt));
+                variants.push(AndroidVariant {
+                    assemble_task: format!("assemble{}", capitalize_ascii(&name)),
+                    name,
+                    build_type: bt.clone(),
+                    flavors: vec![flavor.clone()],
+                    application_id: app_id_for_variant.then(|| application_id.clone()).flatten(),
+                    debuggable: bt == "debug",
+                });
+            }
+        }
+    }
+
+    let default_variant = variants
+        .iter()
+        .find(|v| v.name == "debug")
+        .or_else(|| variants.iter().find(|v| v.debuggable))
+        .or_else(|| variants.first())
+        .map(|v| v.name.clone())
+        .unwrap_or_else(|| "debug".to_owned());
+
+    Some(AndroidModuleInfo {
+        kind,
+        namespace,
+        application_id,
+        compile_sdk,
+        min_sdk,
+        target_sdk,
+        variants,
+        default_variant,
+    })
 }
 
 /// Reads the Gradle build under `root` (no Gradle run), or `None` when there is none.
@@ -332,7 +638,9 @@ fn read_first(d: &Path, names: &[&str]) -> Option<(String, String)> {
 /// Outside `root` the directory stays absolute (`rel` falls back).
 fn project_at(root: &Path, path: String, name: String, pdir: &Path) -> GradleProject {
     let script = read_first(pdir, BUILD_FILES);
-    let tasks = default_tasks(path == ":", script.as_ref().map(|(_, t)| t.as_str()).unwrap_or_default());
+    let script_text = script.as_ref().map(|(_, t)| t.as_str()).unwrap_or_default();
+    let tasks = default_tasks(path == ":", script_text);
+    let android = parse_android_module(script_text, pdir);
     GradleProject {
         build_file: script.map(|(n, _)| rel(root, &pdir.join(n))),
         dir: rel(root, pdir),
@@ -341,6 +649,7 @@ fn project_at(root: &Path, path: String, name: String, pdir: &Path) -> GradlePro
         tasks,
         resolvable_configurations: None,
         build: None,
+        android,
     }
 }
 
@@ -364,6 +673,9 @@ pub struct ReportedProject {
     /// Identity path of the nested build (included build, buildSrc) reporting the project.
     #[serde(default)]
     pub build: Option<String>,
+    /// Android Gradle Plugin metadata when this project applies an Android plugin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub android: Option<AndroidModuleInfo>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -455,6 +767,9 @@ pub fn merge_reported_projects(root: &Path, model: &mut GradleModel, reported: &
             }
             project.resolvable_configurations = p.resolvable_configurations.clone();
             project.build = p.build.clone();
+            if p.android.is_some() {
+                project.android = p.android.clone();
+            }
             project
         })
         .collect();
@@ -1747,5 +2062,127 @@ Pattern: clean<TaskName>: Cleans the output files of a task.
         assert_eq!(model.projects[4].resolvable_configurations, Some(Vec::new()));
         assert!(!model.projects[4].tasks.is_empty());
         assert!(build_files(&root, &model).contains(&ws.join("lib/settings.gradle")));
+    }
+
+    #[test]
+    fn parses_static_android_kotlin_dsl_module_with_variants() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = r#"
+plugins {
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.android)
+}
+
+android {
+    namespace = "com.example.demo"
+    compileSdk = 36
+
+    defaultConfig {
+        applicationId = "com.example.demo.app"
+        minSdk = 24
+        targetSdk = 36
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+        }
+        create("staging") {
+            initWith(getByName("debug"))
+        }
+    }
+
+    productFlavors {
+        create("free") {}
+        create("pro") {}
+    }
+}
+"#;
+        let info = parse_android_module(script, dir.path()).expect("android app detected");
+        assert_eq!(info.kind, AndroidModuleKind::Application);
+        assert_eq!(info.namespace.as_deref(), Some("com.example.demo"));
+        assert_eq!(info.application_id.as_deref(), Some("com.example.demo.app"));
+        assert_eq!(info.compile_sdk.as_deref(), Some("android-36"));
+        assert_eq!(info.min_sdk, Some(24));
+        assert_eq!(info.target_sdk, Some(36));
+        let names: Vec<&str> = info.variants.iter().map(|v| v.name.as_str()).collect();
+        assert_eq!(names, vec!["freeDebug", "freeRelease", "freeStaging", "proDebug", "proRelease", "proStaging"]);
+        assert_eq!(info.variants[0].assemble_task, "assembleFreeDebug");
+        assert_eq!(info.variants[0].application_id.as_deref(), Some("com.example.demo.app"));
+        assert_eq!(info.default_variant, "freeDebug");
+    }
+
+    #[test]
+    fn merges_reported_android_metadata_and_source_sets() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join("settings.gradle.kts"), "rootProject.name = \"demo\"\ninclude(\":app\")\n").unwrap();
+        std::fs::create_dir_all(root.join("app/src/main/java")).unwrap();
+        std::fs::write(
+            root.join("app/build.gradle.kts"),
+            "plugins { id(\"com.android.application\") }\nandroid { namespace = \"com.example.app\" }\n",
+        )
+        .unwrap();
+
+        let mut model = load(root).unwrap();
+        let static_app = model.projects.iter().find(|p| p.path == ":app").unwrap();
+        assert_eq!(static_app.android.as_ref().unwrap().default_variant, "debug");
+
+        let reported_json = format!(
+            "{MODEL_LINE}{}\n",
+            serde_json::to_string(&ReportedProject {
+                path: ":app".into(),
+                dir: root.join("app").to_string_lossy().into_owned(),
+                build_dir: Some(root.join("app/build").to_string_lossy().into_owned()),
+                source_sets: vec![
+                    ReportedSourceSet {
+                        name: "main".into(),
+                        test: false,
+                        src: vec![root.join("app/src/main/java").to_string_lossy().into_owned()],
+                        res: vec![root.join("app/src/main/res").to_string_lossy().into_owned()],
+                        processed: None,
+                    },
+                    ReportedSourceSet {
+                        name: "androidTest".into(),
+                        test: true,
+                        src: vec![root.join("app/src/androidTest/java").to_string_lossy().into_owned()],
+                        res: Vec::new(),
+                        processed: None,
+                    },
+                ],
+                android: Some(AndroidModuleInfo {
+                    kind: AndroidModuleKind::Application,
+                    namespace: Some("com.example.app".into()),
+                    application_id: Some("com.example.app.dev".into()),
+                    compile_sdk: Some("android-37.0".into()),
+                    min_sdk: Some(26),
+                    target_sdk: Some(36),
+                    variants: vec![AndroidVariant {
+                        name: "devDebug".into(),
+                        build_type: "debug".into(),
+                        flavors: vec!["dev".into()],
+                        application_id: Some("com.example.app.dev".into()),
+                        assemble_task: "assembleDevDebug".into(),
+                        debuggable: true,
+                    }],
+                    default_variant: "devDebug".into(),
+                }),
+                ..ReportedProject::default()
+            })
+            .unwrap()
+        );
+
+        let reported = parse_reported_projects(&reported_json);
+        let roots = reported_source_roots(&reported);
+        assert!(roots.iter().any(|(p, k, _)| p.ends_with("app/src/main/java") && *k == ReportedRoot::Source));
+        assert!(roots.iter().any(|(p, k, _)| p.ends_with("app/src/main/res") && *k == ReportedRoot::Resources));
+        assert!(roots.iter().any(|(p, k, _)| p.ends_with("app/src/androidTest/java") && *k == ReportedRoot::Test));
+
+        merge_reported_projects(root, &mut model, &reported);
+        let merged_app = model.projects.iter().find(|p| p.path == ":app").unwrap();
+        let android = merged_app.android.as_ref().expect("merged android info");
+        assert_eq!(android.default_variant, "devDebug");
+        assert_eq!(android.compile_sdk.as_deref(), Some("android-37.0"));
+        assert_eq!(android.variants[0].application_id.as_deref(), Some("com.example.app.dev"));
     }
 }

@@ -27,6 +27,146 @@ def processedResources = { Project p, s ->
     } catch (ignored) { null }
 }
 
+def androidKindOf = { Project p ->
+    if (p.plugins.hasPlugin('com.android.application')) return 'application'
+    if (p.plugins.hasPlugin('com.android.library')) return 'library'
+    if (p.plugins.hasPlugin('com.android.dynamic-feature')) return 'dynamicFeature'
+    if (p.plugins.hasPlugin('com.android.test')) return 'test'
+    null
+}
+
+def cap = { String s -> s ? s.substring(0, 1).toUpperCase(Locale.ROOT) + s.substring(1) : '' }
+
+def describeAndroid = { Project p, String kind ->
+    def ext = p.extensions.findByName('android')
+    if (ext == null) return null
+    def info = [kind: kind]
+    try {
+        def ns = ext.namespace?.toString()
+        if (ns) info.namespace = ns
+    } catch (ignored) {}
+    try {
+        def appId = ext.defaultConfig?.applicationId?.toString()
+        if (appId) info.applicationId = appId
+    } catch (ignored) {}
+    try {
+        def cs = ext.compileSdkVersion?.toString()
+        if (!cs && ext.hasProperty('compileSdk') && ext.compileSdk != null) cs = 'android-' + ext.compileSdk
+        if (cs) info.compileSdk = cs
+    } catch (ignored) {}
+    try {
+        def ms = ext.defaultConfig?.minSdk
+        if (ms == null) ms = ext.defaultConfig?.minSdkVersion?.apiLevel
+        if (ms != null) info.minSdk = (ms as Integer)
+    } catch (ignored) {}
+    try {
+        def ts = ext.defaultConfig?.targetSdk
+        if (ts == null) ts = ext.defaultConfig?.targetSdkVersion?.apiLevel
+        if (ts != null) info.targetSdk = (ts as Integer)
+    } catch (ignored) {}
+
+    def variants = []
+    try {
+        def collection = null
+        if (kind == 'application' || kind == 'dynamicFeature') collection = ext.applicationVariants
+        else if (kind == 'library') collection = ext.libraryVariants
+        else if (kind == 'test') collection = ext.testVariants
+        if (collection != null) {
+            collection.each { v ->
+                def vName = v.name.toString()
+                def btName = v.buildType.name.toString()
+                def flavors = []
+                try { flavors = (v.productFlavors ?: []).collect { it.name.toString() } } catch (ignored) {}
+                def dbg = btName == 'debug'
+                try { dbg = Boolean.TRUE == v.buildType.debuggable } catch (ignored) {}
+                def entry = [
+                    name: vName,
+                    buildType: btName,
+                    flavors: flavors,
+                    assembleTask: 'assemble' + cap(vName),
+                    debuggable: dbg,
+                ]
+                if (kind == 'application' || kind == 'test') {
+                    try {
+                        def vAppId = v.applicationId?.toString()
+                        if (vAppId) entry.applicationId = vAppId
+                    } catch (ignored) {}
+                }
+                variants << entry
+            }
+        }
+    } catch (ignored) {}
+
+    if (variants.isEmpty()) {
+        try {
+            def bts = (ext.buildTypes ?: []).collect { bt ->
+                def btName = bt.name.toString()
+                def dbg = btName == 'debug'
+                try { dbg = Boolean.TRUE == bt.debuggable } catch (ignored) {}
+                [name: btName, debuggable: dbg]
+            }
+            if (bts.isEmpty()) bts = [[name: 'debug', debuggable: true], [name: 'release', debuggable: false]]
+            def dims = []
+            try { dims = (ext.flavorDimensions ?: []).collect { it.toString() } } catch (ignored) {}
+            def rawFlavors = []
+            try { rawFlavors = (ext.productFlavors ?: []).collect { [name: it.name.toString(), dim: it.dimension?.toString() ?: ''] } } catch (ignored) {}
+            def combos = [[]]
+            if (!rawFlavors.isEmpty()) {
+                def orderedDims = dims.isEmpty() ? rawFlavors.collect { it.dim }.unique() : dims
+                orderedDims.each { d ->
+                    def group = rawFlavors.findAll { it.dim == d }.collect { it.name }
+                    if (!group.isEmpty()) {
+                        def next = []
+                        combos.each { c -> group.each { f -> next << (c + [f]) } }
+                        combos = next
+                    }
+                }
+            }
+            combos.each { fls ->
+                bts.each { bt ->
+                    def vName = fls.isEmpty() ? bt.name : (fls[0] + fls.drop(1).collect(cap).join('') + cap(bt.name))
+                    def entry = [
+                        name: vName,
+                        buildType: bt.name,
+                        flavors: fls,
+                        assembleTask: 'assemble' + cap(vName),
+                        debuggable: bt.debuggable,
+                    ]
+                    if (info.applicationId && (kind == 'application' || kind == 'test')) entry.applicationId = info.applicationId
+                    variants << entry
+                }
+            }
+        } catch (ignored) {}
+    }
+
+    info.variants = variants
+    def defVar = variants.find { it.name == 'debug' } ?: variants.find { it.debuggable } ?: (variants.isEmpty() ? null : variants[0])
+    info.defaultVariant = defVar != null ? defVar.name : 'debug'
+    info
+}
+
+def androidSourceSets = { Project p ->
+    def ext = p.extensions.findByName('android')
+    if (ext == null) return null
+    try {
+        def sets = ext.sourceSets
+        if (sets == null) return null
+        sets.collect { s ->
+            def src = [] as LinkedHashSet
+            def res = [] as LinkedHashSet
+            try { s.java?.srcDirs?.each { src << canon(it) } } catch (ignored) {}
+            try { s.kotlin?.srcDirs?.each { src << canon(it) } } catch (ignored) {}
+            try { s.res?.srcDirs?.each { res << canon(it) } } catch (ignored) {}
+            try { s.assets?.srcDirs?.each { res << canon(it) } } catch (ignored) {}
+            try { s.resources?.srcDirs?.each { res << canon(it) } } catch (ignored) {}
+            def n = s.name.toString()
+            def isTest = n == 'test' || n == 'androidTest' || n.startsWith('test') || n.startsWith('androidTest') ||
+                n.endsWith('Test') || n.endsWith('Tests')
+            [name: n, test: isTest, src: src as List, res: res as List]
+        }
+    } catch (ignored) { null }
+}
+
 def describe = { Project p ->
     def m = [path: identity(p), dir: canon(p.projectDir), buildDir: canon(p.layout.buildDirectory.get().asFile)]
     if (p.gradle.parent != null) m.build = identity(p.rootProject)
@@ -50,6 +190,15 @@ def describe = { Project p ->
             def processed = processedResources(p, s)
             if (processed != null) set.processed = processed
             set
+        }
+    }
+    def aKind = androidKindOf(p)
+    if (aKind != null) {
+        def aInfo = describeAndroid(p, aKind)
+        if (aInfo != null) m.android = aInfo
+        if (m.sourceSets == null || m.sourceSets.isEmpty()) {
+            def aSets = androidSourceSets(p)
+            if (aSets != null) m.sourceSets = aSets
         }
     }
     try {

@@ -315,7 +315,7 @@ export const commands = {
 	 */
 	buildCompileFile: (file: string, request: RequestId, clear: string[], onEvent: Channel<BuildEvent>) => typedError<BuildResult, IdeError>(__TAURI_INVOKE("build_compile_file", { file, request, clear, onEvent })),
 	/**  Maven and Gradle projects of the window's project, from the build files plus the last sync. */
-	buildModel: () => typedError<BuildModel, IdeError>(__TAURI_INVOKE("build_model")),
+	buildModel: () => typedError<BuildModel_Serialize, IdeError>(__TAURI_INVOKE("build_model")),
 	/**
 	 *  Build › Build Project / Rebuild Project / Build Module (`file`: a file or folder of the
 	 *  module) / Build Artifacts, streaming the console and messages on `on_event`; cancellable
@@ -328,7 +328,7 @@ export const commands = {
 	 *  background, reporting progress on `on_progress`; cancellable with `cancel_request(request)`.
 	 *  Returns the refreshed model; a failed build is reported in its `syncError`.
 	 */
-	buildSync: (tool: BuildTool, request: RequestId, offline: boolean, profiles: string[], buildDir: string | null, onProgress: Channel<SyncProgress>) => typedError<BuildModel, IdeError>(__TAURI_INVOKE("build_sync", { tool, request, offline, profiles, buildDir, onProgress })),
+	buildSync: (tool: BuildTool, request: RequestId, offline: boolean, profiles: string[], buildDir: string | null, onProgress: Channel<SyncProgress>) => typedError<BuildModel_Serialize, IdeError>(__TAURI_INVOKE("build_sync", { tool, request, offline, profiles, buildDir, onProgress })),
 	/**  Read-only, and the welcome window shows it too: no project needed. */
 	cachesLocalDataInfo: () => typedError<LocalDataInfo, IdeError>(__TAURI_INVOKE("caches_local_data_info")),
 	/**  Schedules the invalidation for the next start (`None` cancels a pending one). */
@@ -897,13 +897,13 @@ export const commands = {
 	gitCredentials: () => __TAURI_INVOKE<string[]>("git_credentials"),
 	/**  The resolved dependency tree of a Gradle project for one configuration (Dependency Analyzer). */
 	gradleDependencies: (gradlePath: string, configuration: string, offline: boolean, request: RequestId, buildDir: string | null) => typedError<GradleDependency[], IdeError>(__TAURI_INVOKE("gradle_dependencies", { gradlePath, configuration, offline, request, buildDir })),
-	gradleLinkProjects: (paths: string[]) => typedError<BuildModel, IdeError>(__TAURI_INVOKE("gradle_link_projects", { paths })),
+	gradleLinkProjects: (paths: string[]) => typedError<BuildModel_Serialize, IdeError>(__TAURI_INVOKE("gradle_link_projects", { paths })),
 	/**
 	 *  The `.toml` of a version catalog the build imports as `group:artifact:version`, once a
 	 *  build has downloaded it.
 	 */
 	gradlePublishedCatalog: (coordinates: string) => typedError<string | null, IdeError>(__TAURI_INVOKE("gradle_published_catalog", { coordinates })),
-	gradleUnlinkProjects: (paths: string[]) => typedError<BuildModel, IdeError>(__TAURI_INVOKE("gradle_unlink_projects", { paths })),
+	gradleUnlinkProjects: (paths: string[]) => typedError<BuildModel_Serialize, IdeError>(__TAURI_INVOKE("gradle_unlink_projects", { paths })),
 	/**  Shows a GTK file chooser attached to `window`. `None` when the user cancels. */
 	gtkPickPaths: (options: GtkPickOptions) => typedError<IpcPath[] | null, IdeError>(__TAURI_INVOKE("gtk_pick_paths", { options })),
 	historyContent: (id: string) => typedError<string, IdeError>(__TAURI_INVOKE("history_content", { id })),
@@ -4314,6 +4314,47 @@ export type AndroidDevice = {
 	transportId: string | null,
 };
 
+/**
+ *  Android Gradle Plugin metadata of a Gradle module (from Gradle sync, or inferred statically
+ *  from its build script before the first sync).
+ */
+export type AndroidModuleInfo = AndroidModuleInfo_Serialize | AndroidModuleInfo_Deserialize;
+
+/**
+ *  Android Gradle Plugin metadata of a Gradle module (from Gradle sync, or inferred statically
+ *  from its build script before the first sync).
+ */
+export type AndroidModuleInfo_Deserialize = {
+	kind: AndroidModuleKind,
+	namespace?: string | null,
+	applicationId?: string | null,
+	compileSdk?: string | null,
+	minSdk?: number | null,
+	targetSdk?: number | null,
+	variants?: AndroidVariant_Deserialize[],
+	/**  Default active variant (`debug`, or the first debuggable variant, or the first variant). */
+	defaultVariant: string,
+};
+
+/**
+ *  Android Gradle Plugin metadata of a Gradle module (from Gradle sync, or inferred statically
+ *  from its build script before the first sync).
+ */
+export type AndroidModuleInfo_Serialize = {
+	kind: AndroidModuleKind,
+	namespace?: string | null,
+	applicationId?: string | null,
+	compileSdk?: string | null,
+	minSdk?: number | null,
+	targetSdk?: number | null,
+	variants: AndroidVariant_Serialize[],
+	/**  Default active variant (`debug`, or the first debuggable variant, or the first variant). */
+	defaultVariant: string,
+};
+
+/**  Kind of Android Gradle Plugin module. */
+export type AndroidModuleKind = "application" | "library" | "dynamicFeature" | "test";
+
 /**  Tools and installed packages found inside an Android SDK directory. */
 export type AndroidSdkInfo = {
 	/**  Resolved SDK root directory. */
@@ -4353,6 +4394,41 @@ export type AndroidSettings = {
 	 *  Empty = `local.properties` (`sdk.dir`), `ANDROID_HOME` / `ANDROID_SDK_ROOT`, or the platform default.
 	 */
 	sdk?: string,
+};
+
+/**  One Android build variant (product flavors + build type, e.g. `debug`, `freeRelease`). */
+export type AndroidVariant = AndroidVariant_Serialize | AndroidVariant_Deserialize;
+
+/**  One Android build variant (product flavors + build type, e.g. `debug`, `freeRelease`). */
+export type AndroidVariant_Deserialize = {
+	/**  Variant name as AGP reports it (`debug`, `release`, `freeDebug`). */
+	name: string,
+	/**  Build type name (`debug`, `release`). */
+	buildType: string,
+	/**  Product flavor names in dimension order (empty when no flavors). */
+	flavors?: string[],
+	/**  Effective applicationId for application/test variants, when known. */
+	applicationId?: string | null,
+	/**  Gradle assemble task name (`assembleDebug`, `assembleFreeRelease`). */
+	assembleTask: string,
+	/**  Whether this variant is debuggable. */
+	debuggable?: boolean,
+};
+
+/**  One Android build variant (product flavors + build type, e.g. `debug`, `freeRelease`). */
+export type AndroidVariant_Serialize = {
+	/**  Variant name as AGP reports it (`debug`, `release`, `freeDebug`). */
+	name: string,
+	/**  Build type name (`debug`, `release`). */
+	buildType: string,
+	/**  Product flavor names in dimension order (empty when no flavors). */
+	flavors: string[],
+	/**  Effective applicationId for application/test variants, when known. */
+	applicationId?: string | null,
+	/**  Gradle assemble task name (`assembleDebug`, `assembleFreeRelease`). */
+	assembleTask: string,
+	/**  Whether this variant is debuggable. */
+	debuggable: boolean,
 };
 
 export type AppInfo = {
@@ -4972,11 +5048,22 @@ export type BuildMessage = {
 };
 
 /**  The build systems of a project; `None` when the project does not use one. */
-export type BuildModel = {
+export type BuildModel = BuildModel_Serialize | BuildModel_Deserialize;
+
+/**  The build systems of a project; `None` when the project does not use one. */
+export type BuildModel_Deserialize = {
 	maven: MavenModel | null,
-	gradle?: GradleModel[],
+	gradle?: GradleModel_Deserialize[],
 	/**  sbt builds, read from their `build.sbt` (sbt is not started). */
 	sbt?: SbtBuild[],
+};
+
+/**  The build systems of a project; `None` when the project does not use one. */
+export type BuildModel_Serialize = {
+	maven: MavenModel | null,
+	gradle: GradleModel_Serialize[],
+	/**  sbt builds, read from their `build.sbt` (sbt is not started). */
+	sbt: SbtBuild[],
 };
 
 /**  How a Java launch builds the project before starting (IDEA's Before launch › Build). */
@@ -9067,11 +9154,13 @@ export type GradleDependency = {
 
 export type GradleDistribution = "wrapper" | "local";
 
-export type GradleModel = {
+export type GradleModel = GradleModel_Serialize | GradleModel_Deserialize;
+
+export type GradleModel_Deserialize = {
 	/**  Project-relative directory of the build (where `settings.gradle` is); `""` = project root. */
 	dir: string,
 	/**  The root project first, then subprojects in `include` order. */
-	projects: GradleProject[],
+	projects: GradleProject_Deserialize[],
 	javaVersion: number | null,
 	/**  `gradlew` of the build (absolute), else `gradle`. */
 	command: string,
@@ -9083,7 +9172,25 @@ export type GradleModel = {
 	syncError: string | null,
 };
 
-export type GradleProject = {
+export type GradleModel_Serialize = {
+	/**  Project-relative directory of the build (where `settings.gradle` is); `""` = project root. */
+	dir: string,
+	/**  The root project first, then subprojects in `include` order. */
+	projects: GradleProject_Serialize[],
+	javaVersion: number | null,
+	/**  `gradlew` of the build (absolute), else `gradle`. */
+	command: string,
+	/**  Environment for runs (`JAVA_HOME`); filled in by the shell. */
+	env: { [key in string]: string },
+	/**  When the task list was last read from Gradle (Unix ms); `None` = static defaults. */
+	syncedAt: number | null,
+	stale: boolean,
+	syncError: string | null,
+};
+
+export type GradleProject = GradleProject_Serialize | GradleProject_Deserialize;
+
+export type GradleProject_Deserialize = {
 	/**
 	 *  Gradle path: `:` for the root project, `:app`, `:libs:core`; for a project of a
 	 *  nested build its identity path (`:lib:core`), which addresses its tasks from the root.
@@ -9102,6 +9209,31 @@ export type GradleProject = {
 	 *  `:buildSrc`); null for the opened build.
 	 */
 	build?: string | null,
+	/**  Android Gradle Plugin metadata when this project applies an Android plugin. */
+	android?: AndroidModuleInfo_Deserialize | null,
+};
+
+export type GradleProject_Serialize = {
+	/**
+	 *  Gradle path: `:` for the root project, `:app`, `:libs:core`; for a project of a
+	 *  nested build its identity path (`:lib:core`), which addresses its tasks from the root.
+	 */
+	path: string,
+	name: string,
+	/**  Project-relative directory. */
+	dir: string,
+	/**  Project-relative build script, if any. */
+	buildFile: string | null,
+	tasks: GradleTask[],
+	/**  Configurations Gradle can resolve, or null before Gradle reports the project. */
+	resolvableConfigurations?: string[] | null,
+	/**
+	 *  Identity path of the nested build holding the project (`:lib` for `includeBuild`,
+	 *  `:buildSrc`); null for the opened build.
+	 */
+	build: string | null,
+	/**  Android Gradle Plugin metadata when this project applies an Android plugin. */
+	android?: AndroidModuleInfo_Serialize | null,
 };
 
 /**  IDEA's "Build and run using" for Gradle builds; IDEA defaults to Gradle. */
