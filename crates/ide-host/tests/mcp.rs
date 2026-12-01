@@ -2302,6 +2302,8 @@ async fn android_mcp_tools_require_trust_confirm_actions_and_read_lint_report() 
         "android_ui_action",
         "android_query_logcat",
         "android_run_lint",
+        "android_build_and_run",
+        "android_run_tests",
     ];
     // Hidden in Restricted Mode until the user trusts the project.
     let untrusted = Registry::new(h.host.clone()).tools(&h.root).unwrap();
@@ -2356,4 +2358,22 @@ async fn android_mcp_tools_require_trust_confirm_actions_and_read_lint_report() 
     };
     let (lint_err, ()) = tokio::join!(denied_lint, deny_lint);
     assert!(lint_err.contains("denied by the user"), "{lint_err}");
+
+    h.events.lock().unwrap().clear();
+    let denied_build = h.error("android_build_and_run", json!({"module": ":app", "variant": "debug"}));
+    let deny_build = async {
+        let id = h.request().await;
+        h.host.mcp_requests.answer("main", id, false, None).unwrap();
+    };
+    let (build_err, ()) = tokio::join!(denied_build, deny_build);
+    assert!(build_err.contains("denied by the user"), "{build_err}");
+
+    h.events.lock().unwrap().clear();
+    let denied_tests = h.error("android_run_tests", json!({"kind": "unit", "module": ":app", "variant": "debug"}));
+    let deny_tests = async {
+        let id = h.request().await;
+        h.host.mcp_requests.answer("main", id, false, None).unwrap();
+    };
+    let (tests_err, ()) = tokio::join!(denied_tests, deny_tests);
+    assert!(tests_err.contains("denied by the user"), "{tests_err}");
 }

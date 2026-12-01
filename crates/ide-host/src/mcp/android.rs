@@ -7,10 +7,15 @@
 //! user confirmation via [`Call::confirm`].
 
 use crate::mcp::tool::{Call, Output, Param, ParamType, Tool};
-use ide_android::{AndroidQuickControl, AndroidUiNode, LogcatSnapshotQuery};
+use ide_android::{
+    AndroidInstrumentReport, AndroidQuickControl, AndroidTestStatus, AndroidUiNode, LogcatSnapshotQuery,
+};
+use ide_core::process::prepare;
 use ide_core::{IdeError, IdeResult};
 use serde_json::{Map, Value, json};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 const DEFAULT_UI_MAX_DEPTH: usize = 12;
 const MAX_UI_DEPTH: usize = 32;
@@ -31,6 +36,8 @@ pub fn tools() -> Vec<Tool> {
         android_ui_action(),
         android_query_logcat(),
         android_run_lint(),
+        android_build_and_run(),
+        android_run_tests(),
     ]
 }
 
@@ -550,6 +557,354 @@ existing XML report when `runGradle` is false. Asks for user confirmation before
     .param(Param::optional("limit", ParamType::Integer, "Maximum lint issues to return (default 100, max 300)"))
 }
 
+fn capitalize_first(s: &str) -> String {
+    let mut chars = s.chars();
+    match chars.next() {
+        Some(c) => format!("{}{}", c.to_uppercase(), chars.as_str()),
+        None => String::new(),
+    }
+}
+
+fn module_task(module: &str, task_suffix: &str) -> String {
+    let prefix = module.trim_end_matches(':');
+    if prefix.is_empty() { format!(":{task_suffix}") } else { format!("{prefix}:{task_suffix}") }
+}
+
+fn gradle_invocation(
+    root: &Path,
+    mod_dir: &Path,
+    settings: &ide_core::settings::Settings,
+) -> (PathBuf, BTreeMap<String, String>) {
+    let gradle_cmd = ide_sdk::apply::gradle_command(root, root, settings);
+    let gradle_cmd_str = gradle_cmd.to_string_lossy().into_owned();
+    let release = ide_sdk::java::project_java_version(mod_dir);
+    let mut env = ide_sdk::apply::gradle_build_env(root, root, &gradle_cmd_str, settings, release);
+    if let Some(sdk) = ide_sdk::apply::setting_path(root, &settings.languages.android.sdk)
+        .or_else(|| ide_android::resolve_sdk(None, Some(root)).map(|info| PathBuf::from(info.root)))
+    {
+        let s = sdk.to_string_lossy().into_owned();
+        env.entry("ANDROID_HOME".into()).or_insert_with(|| s.clone());
+        env.entry("ANDROID_SDK_ROOT".into()).or_insert(s);
+    }
+    (gradle_cmd, env)
+}
+
+fn summarize_output_tail(output: &std::process::Output) -> String {
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    let detail = if !stderr.is_empty() { stderr } else { stdout };
+    let lines: Vec<&str> = detail.lines().filter(|l| !l.trim().is_empty()).collect();
+    lines[lines.len().saturating_sub(12)..].join("\n")
+}
+
+fn android_build_and_run() -> Tool {
+    Tool::new(
+        "android_build_and_run",
+        "Builds an Android module variant (`:<module>:assemble<Variant>`), installs the ABI-matching APK onto a \
+connected Android device via `adb install -r -t`, and launches its main (or specified) Activity. Asks for user \
+confirmation before invoking Gradle and deploying to the device.",
+        |call| async move {
+            call.project().require_trust()?;
+            let module = call.opt_str("module")?.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| ":app".into());
+            let variant = call.opt_str("variant")?.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "debug".into());
+            let serial_arg = call.opt_str("serial")?;
+            let activity_arg = call.opt_str("activity")?.filter(|s| !s.trim().is_empty());
+            let clear_data = call.flag("clearData", false)?;
+            let task = module_task(&module, &format!("assemble{}", capitalize_first(&variant)));
+            let serial_preview = serial_arg.clone().unwrap_or_else(|| "default online device".into());
+
+            let detail = format!(
+                "Gradle task: {task}\nDevice: {serial_preview}{}",
+                if clear_data { "\nClear app data: yes" } else { "" }
+            );
+            call.confirm(&format!("Build and run Android app ({task})"), Some(detail)).await?;
+
+            let root = call.root().to_path_buf();
+            let settings = call.project().settings.effective();
+            let sdk_root = sdk_root_for(&call);
+            let cancel = call.cancel.clone();
+
+            let result = call
+                .host()
+                .blocking(move || {
+                    let mod_dir = ide_run::android::module_dir_for(&root, &module);
+                    let serial = resolve_target_serial(serial_arg, sdk_root.as_deref())?;
+                    let (gradle_cmd, env) = gradle_invocation(&root, &mod_dir, &settings);
+
+                    let mut cmd = Command::new(&gradle_cmd);
+                    cmd.arg(&task)
+                        .current_dir(&root)
+                        .envs(&env)
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::piped())
+                        .stderr(Stdio::piped());
+                    let build_out = prepare(&mut cmd).output()?;
+                    if !build_out.status.success() {
+                        let summary = summarize_output_tail(&build_out);
+                        return Err(IdeError::unavailable(if summary.is_empty() {
+                            format!("Gradle task {task} failed ({})", build_out.status)
+                        } else {
+                            summary
+                        }));
+                    }
+
+                    let preferred_abi =
+                        ide_android::device_props(&serial, sdk_root.as_deref()).ok().and_then(|p| p.abi);
+                    let built =
+                        ide_android::find_built_apk(&mod_dir, &variant, preferred_abi.as_deref()).ok_or_else(|| {
+                            IdeError::not_found(format!(
+                                "No APK found under {}/build/outputs/apk after running {task}",
+                                mod_dir.display()
+                            ))
+                        })?;
+
+                    let install_flags = vec!["-r".to_owned(), "-t".to_owned()];
+                    let install_output =
+                        ide_android::adb_install(sdk_root.as_deref(), &serial, &built.path, &install_flags, &cancel)?;
+
+                    let detected =
+                        ide_android::find_launcher_activity(&mod_dir, &variant, built.application_id.as_deref());
+                    let application_id =
+                        built.application_id.clone().or_else(|| detected.as_ref().map(|(pkg, _)| pkg.clone()));
+                    let component = match (&activity_arg, &application_id, detected) {
+                        (Some(act), _, _) if act.contains('/') => act.clone(),
+                        (Some(act), Some(pkg), _) => ide_android::format_component(pkg, act),
+                        (None, _, Some((_, comp))) => comp,
+                        _ => {
+                            return Err(IdeError::not_found(
+                                "Could not determine launcher Activity; pass `activity` explicitly.",
+                            ));
+                        }
+                    };
+
+                    if clear_data && let Some(ref pkg) = application_id {
+                        ide_android::adb_clear_data(sdk_root.as_deref(), &serial, pkg, &cancel)?;
+                    }
+                    let launch_output =
+                        ide_android::adb_launch_activity(sdk_root.as_deref(), &serial, &component, false, &cancel)?;
+
+                    Ok(json!({
+                        "serial": serial,
+                        "module": module,
+                        "variant": variant,
+                        "task": task,
+                        "apkPath": built.path.to_string_lossy(),
+                        "applicationId": application_id,
+                        "component": component,
+                        "installOutput": install_output,
+                        "launchOutput": launch_output,
+                        "launched": true,
+                    }))
+                })
+                .await?;
+
+            Output::json(result)
+        },
+    )
+    .write()
+    .param(Param::optional("module", ParamType::String, "Gradle module path, e.g. `:app` (default `:app`)"))
+    .param(Param::optional("variant", ParamType::String, "Build variant name, e.g. `debug` (default `debug`)"))
+    .param(Param::optional(
+        "serial",
+        ParamType::String,
+        "Target device serial from `android_list_devices` (defaults to the only online device)",
+    ))
+    .param(Param::optional(
+        "activity",
+        ParamType::String,
+        "Optional Activity name or `pkg/.Activity` component (defaults to the Manifest launcher Activity)",
+    ))
+    .param(Param::optional(
+        "clearData",
+        ParamType::Boolean,
+        "Clear app data (`pm clear`) before launching (default false)",
+    ))
+}
+
+fn format_test_report_json(
+    kind: &str,
+    module: &str,
+    variant: &str,
+    task: &str,
+    ok: bool,
+    report: AndroidInstrumentReport,
+    tail: Option<String>,
+) -> Value {
+    // Prioritize failures first so bounded results always surface actionable errors.
+    let mut tests = report.tests;
+    tests.sort_by_key(|t| matches!(t.status, AndroidTestStatus::Passed));
+    let truncated = tests.len() > 200;
+    tests.truncate(200);
+    json!({
+        "kind": kind,
+        "module": module,
+        "variant": variant,
+        "task": task,
+        "ok": ok && report.failed == 0,
+        "passed": report.passed,
+        "failed": report.failed,
+        "skipped": report.skipped,
+        "total": report.total,
+        "shortMsg": report.short_msg,
+        "truncated": truncated,
+        "tests": tests,
+        "outputTail": tail,
+    })
+}
+
+fn android_run_tests() -> Tool {
+    Tool::new(
+        "android_run_tests",
+        "Runs Android JVM unit tests (`kind = \"unit\"`, Gradle `test<Variant>UnitTest`) or on-device instrumented \
+tests (`kind = \"instrumented\"`, Gradle `connected<Variant>AndroidTest` or direct `adb shell am instrument -w -r` \
+when `directInstrument = true`). Returns structured pass/fail/skip counts and failing test stacktraces. Asks for \
+user confirmation before executing Gradle or device tests.",
+        |call| async move {
+            call.project().require_trust()?;
+            let kind = call
+                .opt_str("kind")?
+                .map(|s| s.trim().to_ascii_lowercase())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "unit".into());
+            if kind != "unit" && kind != "instrumented" {
+                return Err(IdeError::invalid(format!(
+                    "Invalid test kind `{kind}`; expected `unit` or `instrumented`"
+                )));
+            }
+            let module = call.opt_str("module")?.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| ":app".into());
+            let variant = call.opt_str("variant")?.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "debug".into());
+            let class_name = call.opt_str("className")?.filter(|s| !s.trim().is_empty());
+            let method = call.opt_str("method")?.filter(|s| !s.trim().is_empty());
+            let serial_arg = call.opt_str("serial")?.filter(|s| !s.trim().is_empty());
+            let direct_instrument = call.flag("directInstrument", false)?;
+            let app_id_arg = call.opt_str("applicationId")?.filter(|s| !s.trim().is_empty());
+
+            let cap_variant = capitalize_first(&variant);
+            let task = if kind == "unit" {
+                module_task(&module, &format!("test{cap_variant}UnitTest"))
+            } else if direct_instrument {
+                "adb shell am instrument".into()
+            } else {
+                module_task(&module, &format!("connected{cap_variant}AndroidTest"))
+            };
+
+            let selector = match (&class_name, &method) {
+                (Some(c), Some(m)) if kind == "instrumented" => Some(format!("{c}#{m}")),
+                (Some(c), Some(m)) => Some(format!("{c}.{m}")),
+                (Some(c), None) => Some(c.clone()),
+                _ => None,
+            };
+            let mut detail = format!("Kind: {kind}\nRunner: {task}");
+            if let Some(ref sel) = selector {
+                detail.push_str(&format!("\nFilter: {sel}"));
+            }
+            if let Some(ref s) = serial_arg {
+                detail.push_str(&format!("\nDevice: {s}"));
+            }
+            call.confirm(&format!("Run Android {kind} tests ({task})"), Some(detail)).await?;
+
+            let root = call.root().to_path_buf();
+            let settings = call.project().settings.effective();
+            let sdk_root = sdk_root_for(&call);
+
+            let result = call
+                .host()
+                .blocking(move || {
+                    let mod_dir = ide_run::android::module_dir_for(&root, &module);
+
+                    if kind == "instrumented" && direct_instrument {
+                        let serial = resolve_target_serial(serial_arg, sdk_root.as_deref())?;
+                        let app_id = app_id_arg
+                            .or_else(|| ide_android::find_built_apk(&mod_dir, &variant, None).and_then(|b| b.application_id))
+                            .or_else(|| ide_android::find_launcher_activity(&mod_dir, &variant, None).map(|(p, _)| p))
+                            .ok_or_else(|| {
+                                IdeError::invalid(
+                                    "Could not determine applicationId for direct instrumentation; pass `applicationId`.",
+                                )
+                            })?;
+                        let runner = ide_android::detect_instrumentation_runner(&mod_dir, &app_id);
+                        let report =
+                            ide_android::adb_run_instrument(&serial, &runner, selector.as_deref(), sdk_root.as_deref())?;
+                        let ok = report.failed == 0 && report.short_msg.is_none();
+                        return Ok(format_test_report_json(&kind, &module, &variant, &runner, ok, report, None));
+                    }
+
+                    let (gradle_cmd, mut env) = gradle_invocation(&root, &mod_dir, &settings);
+                    if kind == "instrumented"
+                        && let Some(ref serial) = serial_arg
+                    {
+                        env.insert("ANDROID_SERIAL".into(), serial.clone());
+                    }
+
+                    let mut cmd = Command::new(&gradle_cmd);
+                    cmd.arg(&task);
+                    if let Some(ref sel) = selector {
+                        if kind == "unit" {
+                            cmd.args(["--tests", sel]);
+                        } else {
+                            cmd.arg(format!("-Pandroid.testInstrumentationRunnerArguments.class={sel}"));
+                        }
+                    }
+                    cmd.current_dir(&root)
+                        .envs(&env)
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::piped())
+                        .stderr(Stdio::piped());
+                    let output = prepare(&mut cmd).output()?;
+
+                    let results_dir = if kind == "unit" {
+                        mod_dir.join(format!("build/test-results/test{cap_variant}UnitTest"))
+                    } else {
+                        mod_dir.join("build/outputs/androidTest-results/connected")
+                    };
+                    let report = ide_android::parse_junit_xml_dir(&results_dir);
+                    let tail = (!output.status.success()).then(|| summarize_output_tail(&output));
+                    if !output.status.success() && report.total == 0 {
+                        let summary = tail.unwrap_or_else(|| format!("Gradle task {task} failed ({})", output.status));
+                        return Err(IdeError::unavailable(summary));
+                    }
+                    Ok(format_test_report_json(
+                        &kind,
+                        &module,
+                        &variant,
+                        &task,
+                        output.status.success(),
+                        report,
+                        tail,
+                    ))
+                })
+                .await?;
+
+            Output::json(result)
+        },
+    )
+    .write()
+    .param(Param::optional(
+        "kind",
+        ParamType::String,
+        "Test kind: `unit` (JVM unit tests, default) or `instrumented` (device/emulator tests)",
+    ))
+    .param(Param::optional("module", ParamType::String, "Gradle module path, e.g. `:app` (default `:app`)"))
+    .param(Param::optional("variant", ParamType::String, "Build variant name, e.g. `debug` (default `debug`)"))
+    .param(Param::optional("className", ParamType::String, "Optional fully-qualified test class filter"))
+    .param(Param::optional("method", ParamType::String, "Optional test method name filter (requires `className`)"))
+    .param(Param::optional(
+        "serial",
+        ParamType::String,
+        "Optional target device serial for `instrumented` tests",
+    ))
+    .param(Param::optional(
+        "directInstrument",
+        ParamType::Boolean,
+        "For `instrumented` tests, run `adb shell am instrument -w -r` directly without rebuilding (default false)",
+    ))
+    .param(Param::optional(
+        "applicationId",
+        ParamType::String,
+        "Optional applicationId override when `directInstrument` is true",
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -622,9 +977,39 @@ mod tests {
     #[test]
     fn every_android_mcp_tool_requires_trust() {
         let listed = tools();
-        assert_eq!(listed.len(), 6);
+        assert_eq!(listed.len(), 8);
         for t in listed {
             assert!(!t.metadata.read_only, "{} must not be exposed in Restricted Mode", t.metadata.name);
         }
+    }
+
+    #[test]
+    fn builds_gradle_task_names_and_prioritizes_test_failures() {
+        assert_eq!(module_task(":app", "assembleDebug"), ":app:assembleDebug");
+        assert_eq!(module_task(":", "testDebugUnitTest"), ":testDebugUnitTest");
+        let report = AndroidInstrumentReport {
+            passed: 1,
+            failed: 1,
+            skipped: 0,
+            total: 2,
+            short_msg: None,
+            tests: vec![
+                ide_android::AndroidTestCaseResult {
+                    class_name: "A".into(),
+                    test_name: "ok".into(),
+                    status: AndroidTestStatus::Passed,
+                    stack: None,
+                },
+                ide_android::AndroidTestCaseResult {
+                    class_name: "A".into(),
+                    test_name: "boom".into(),
+                    status: AndroidTestStatus::Failed,
+                    stack: Some("AssertionError".into()),
+                },
+            ],
+        };
+        let v = format_test_report_json("unit", ":app", "debug", ":app:testDebugUnitTest", false, report, None);
+        assert_eq!(v["ok"], false);
+        assert_eq!(v["tests"][0]["testName"], "boom");
     }
 }
