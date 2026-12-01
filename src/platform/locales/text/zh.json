@@ -11605,5 +11605,14 @@
   "From local.properties": "来自 local.properties",
   "From ANDROID_HOME": "来自 ANDROID_HOME",
   "Default location": "默认安装位置",
-  "Configured path": "已配置路径"
+  "Configured path": "已配置路径",
+  "Build Variants": "构建变体",
+  "Active Build Variant": "当前构建变体",
+  "Reload Gradle Projects": "重新加载 Gradle 项目",
+  "Reset Build Variants to Default": "重置构建变体为默认值",
+  "No Android modules found": "未找到 Android 模块",
+  "Open an Android Gradle project or reload Gradle to detect build variants.": "请打开 Android Gradle 项目或重新加载 Gradle 以检测构建变体。",
+  "Dynamic Feature": "动态功能模块",
+  "Android": "Android",
+  "Select build variant for {path}": "选择 {path} 的构建变体"
 }

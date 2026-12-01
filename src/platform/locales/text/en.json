@@ -4875,5 +4875,14 @@
   "From local.properties": "From local.properties",
   "From ANDROID_HOME": "From ANDROID_HOME",
   "Default location": "Default location",
-  "Configured path": "Configured path"
+  "Configured path": "Configured path",
+  "Build Variants": "Build Variants",
+  "Active Build Variant": "Active Build Variant",
+  "Reload Gradle Projects": "Reload Gradle Projects",
+  "Reset Build Variants to Default": "Reset Build Variants to Default",
+  "No Android modules found": "No Android modules found",
+  "Open an Android Gradle project or reload Gradle to detect build variants.": "Open an Android Gradle project or reload Gradle to detect build variants.",
+  "Dynamic Feature": "Dynamic Feature",
+  "Android": "Android",
+  "Select build variant for {path}": "Select build variant for {path}"
 }
