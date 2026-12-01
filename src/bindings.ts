@@ -259,12 +259,30 @@ export const commands = {
 	agentUnsubscribe: (subscriber: string) => typedError<null, IdeError>(__TAURI_INVOKE("agent_unsubscribe", { subscriber })),
 	/**  Locate Duplicates over the files of `scope`. */
 	analysisLocateDuplicates: (request: RequestId, scope: SearchScope, options: DuplicateOptions) => typedError<DuplicatesReport, IdeError>(__TAURI_INVOKE("analysis_locate_duplicates", { request, scope, options })),
+	/**  Connects to an Android device over TCP/IP (`adb connect <host:port>`). */
+	androidAdbConnect: (hostPort: string) => typedError<string, IdeError>(__TAURI_INVOKE("android_adb_connect", { hostPort })),
+	/**  Disconnects a networked Android device (`adb disconnect <host:port>`). */
+	androidAdbDisconnect: (hostPort: string) => typedError<string, IdeError>(__TAURI_INVOKE("android_adb_disconnect", { hostPort })),
+	/**  Pairs with an Android 11+ device over Wi-Fi (`adb pair <host:port> <code>`). */
+	androidAdbPair: (hostPort: string, code: string) => typedError<string, IdeError>(__TAURI_INVOKE("android_adb_pair", { hostPort, code })),
+	/**  Creates a new Android Virtual Device via `avdmanager create avd`. */
+	androidAvdCreate: (name: string, systemImage: string, device: string | null) => typedError<null, IdeError>(__TAURI_INVOKE("android_avd_create", { name, systemImage, device })),
+	/**  Deletes an AVD (`<name>.ini` and `<name>.avd/`). */
+	androidAvdDelete: (name: string) => typedError<null, IdeError>(__TAURI_INVOKE("android_avd_delete", { name })),
 	/**  Launches an Android Virtual Device in its own process group. */
 	androidAvdLaunch: (name: string, coldBoot: boolean) => typedError<null, IdeError>(__TAURI_INVOKE("android_avd_launch", { name, coldBoot })),
+	/**  Lists installed Android system images under `<sdk>/system-images/`. */
+	androidAvdSystemImages: () => typedError<AndroidSystemImage[], IdeError>(__TAURI_INVOKE("android_avd_system_images")),
+	/**  Wipes user data and snapshots of a stopped AVD. */
+	androidAvdWipe: (name: string) => typedError<null, IdeError>(__TAURI_INVOKE("android_avd_wipe", { name })),
 	/**  Configured Android Virtual Devices (`~/.android/avd/*.ini`). */
 	androidAvds: () => typedError<AndroidAvd[], IdeError>(__TAURI_INVOKE("android_avds")),
 	/**  Lists debuggable (JDWP-capable) processes currently running on `serial`. */
 	androidDebuggableProcesses: (serial: string) => typedError<AndroidDebugProcess[], IdeError>(__TAURI_INVOKE("android_debuggable_processes", { serial })),
+	/**  Reads runtime properties (Android release, API level, ABI, AVD name) of a connected device. */
+	androidDeviceProps: (serial: string) => typedError<AndroidDeviceProps, IdeError>(__TAURI_INVOKE("android_device_props", { serial })),
+	/**  Runs a quick device control command (dark mode, layout bounds, keyevent) on `serial`. */
+	androidDeviceQuickControl: (serial: string, control: AndroidQuickControl) => typedError<null, IdeError>(__TAURI_INVOKE("android_device_quick_control", { serial, control })),
 	/**  Devices `adb` knows about, online ones first. */
 	androidDevices: () => typedError<AndroidDevice[], IdeError>(__TAURI_INVOKE("android_devices")),
 	/**  Stops a running Android emulator via `adb emu kill`. */
@@ -280,6 +298,8 @@ export const commands = {
 	androidProcessMap: (serial: string) => typedError<{ [key in number]: string }, IdeError>(__TAURI_INVOKE("android_process_map", { serial })),
 	/**  Removes a previously created local TCP forward (`adb forward --remove tcp:<port>`). */
 	androidRemoveForward: (serial: string, port: number) => typedError<null, IdeError>(__TAURI_INVOKE("android_remove_forward", { serial, port })),
+	/**  Captures a PNG screenshot from `serial` and returns the saved file path. */
+	androidScreencap: (serial: string) => typedError<IpcPath, IdeError>(__TAURI_INVOKE("android_screencap", { serial })),
 	appBuildInfo: () => __TAURI_INVOKE<BuildInfo>("app_build_info"),
 	/**  A window vetoed the quit (user cancelled its unsaved-changes prompt). */
 	appCancelQuit: () => __TAURI_INVOKE<void>("app_cancel_quit"),
@@ -4349,6 +4369,14 @@ export type AndroidDevice = {
 	transportId: string | null,
 };
 
+/**  Runtime properties of a connected Android device from `adb shell getprop`. */
+export type AndroidDeviceProps = {
+	release: string | null,
+	sdkInt: number | null,
+	abi: string | null,
+	avdName: string | null,
+};
+
 /**
  *  Android Gradle Plugin metadata of a Gradle module (from Gradle sync, or inferred statically
  *  from its build script before the first sync).
@@ -4390,6 +4418,9 @@ export type AndroidModuleInfo_Serialize = {
 /**  Kind of Android Gradle Plugin module. */
 export type AndroidModuleKind = "application" | "library" | "dynamicFeature" | "test";
 
+/**  A quick control action executed on a connected Android device via `adb shell`. */
+export type AndroidQuickControl = { kind: "darkMode"; enabled: boolean } | { kind: "layoutBounds"; enabled: boolean } | { kind: "keyEvent"; keycode: number };
+
 /**  Tools and installed packages found inside an Android SDK directory. */
 export type AndroidSdkInfo = {
 	/**  Resolved SDK root directory. */
@@ -4429,6 +4460,15 @@ export type AndroidSettings = {
 	 *  Empty = `local.properties` (`sdk.dir`), `ANDROID_HOME` / `ANDROID_SDK_ROOT`, or the platform default.
 	 */
 	sdk?: string,
+};
+
+/**  An installed Android system image under `<sdk>/system-images/android-*\/<tag>/<abi>`. */
+export type AndroidSystemImage = {
+	/**  Package ID passed to `avdmanager create avd --package <id>`. */
+	id: string,
+	apiLevel: string,
+	tag: string,
+	abi: string,
 };
 
 /**  One Android build variant (product flavors + build type, e.g. `debug`, `freeRelease`). */

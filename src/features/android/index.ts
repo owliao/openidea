@@ -14,25 +14,35 @@ import { attachDebuggerToAndroidProcess } from "./attachDebugger";
 const ANDROID_WHEN = "projectOpen && android.project";
 
 export function activate(): () => void {
-  let disposeToolWindow: (() => void) | null = null;
+  let disposeToolWindows: (() => void)[] = [];
 
   const sync = () => {
     const root = useProject.getState().project?.root ?? null;
     syncAndroidVariantsProject(root);
     const hasAndroid = !!root && androidModulesOf(useBuildModel.getState().model).length > 0;
     setContext("android.project", hasAndroid);
-    if (hasAndroid && !disposeToolWindow) {
-      disposeToolWindow = registerToolWindow({
-        id: "android-build-variants",
-        title: "Build Variants",
-        icon: "toolwindow-build-variants",
-        anchor: "left",
-        order: 28,
-        component: lazyComponent(() => import("./BuildVariantsView").then((m) => m.BuildVariantsView)),
-      });
-    } else if (!hasAndroid && disposeToolWindow) {
-      disposeToolWindow();
-      disposeToolWindow = null;
+    if (hasAndroid && disposeToolWindows.length === 0) {
+      disposeToolWindows = [
+        registerToolWindow({
+          id: "android-build-variants",
+          title: "Build Variants",
+          icon: "toolwindow-build-variants",
+          anchor: "left",
+          order: 28,
+          component: lazyComponent(() => import("./BuildVariantsView").then((m) => m.BuildVariantsView)),
+        }),
+        registerToolWindow({
+          id: "android-device-manager",
+          title: "Device Manager",
+          icon: "android-device",
+          anchor: "right",
+          order: 32,
+          component: lazyComponent(() => import("./DeviceManagerView").then((m) => m.DeviceManagerView)),
+        }),
+      ];
+    } else if (!hasAndroid && disposeToolWindows.length > 0) {
+      for (const dispose of disposeToolWindows) dispose();
+      disposeToolWindows = [];
     }
   };
 
@@ -71,7 +81,8 @@ export function activate(): () => void {
     unsubBuild();
     unsubProject();
     disposeActions();
-    disposeToolWindow?.();
+    for (const dispose of disposeToolWindows) dispose();
+    disposeToolWindows = [];
     setContext("android.project", false);
     syncAndroidVariantsProject(null);
   };

@@ -1,8 +1,12 @@
 //! Logcat tool window: Android devices, iOS Simulators and their logs (`ide-android`).
 
 use crate::state::AppState;
-use ide_android::{AndroidAvd, AndroidDebugProcess, AndroidDevice, BootedSimulator, LogcatLine};
+use ide_android::{
+    AndroidAvd, AndroidDebugProcess, AndroidDevice, AndroidDeviceProps, AndroidQuickControl, AndroidSystemImage,
+    BootedSimulator, LogcatLine,
+};
 use ide_command::desktop_command;
+use ide_core::ipc_path::IpcPath;
 use ide_core::{IdeError, IdeResult, RequestId};
 use std::collections::BTreeMap;
 use tauri::State;
@@ -42,6 +46,86 @@ pub async fn android_avd_launch(name: String, cold_boot: bool) -> IdeResult<()> 
 #[specta::specta]
 pub async fn android_emulator_stop(serial: String) -> IdeResult<()> {
     blocking(move || ide_android::stop_emulator(&serial, None)).await
+}
+
+/// Reads runtime properties (Android release, API level, ABI, AVD name) of a connected device.
+#[desktop_command(trust = trusted)]
+#[tauri::command]
+#[specta::specta]
+pub async fn android_device_props(serial: String) -> IdeResult<AndroidDeviceProps> {
+    blocking(move || ide_android::device_props(&serial, None)).await
+}
+
+/// Lists installed Android system images under `<sdk>/system-images/`.
+#[desktop_command(trust = outside_restricted)]
+#[tauri::command]
+#[specta::specta]
+pub async fn android_avd_system_images() -> IdeResult<Vec<AndroidSystemImage>> {
+    blocking(|| Ok(ide_android::list_system_images(None))).await
+}
+
+/// Creates a new Android Virtual Device via `avdmanager create avd`.
+#[desktop_command(trust = trusted)]
+#[tauri::command]
+#[specta::specta]
+pub async fn android_avd_create(name: String, system_image: String, device: Option<String>) -> IdeResult<()> {
+    blocking(move || ide_android::create_avd(&name, &system_image, device.as_deref(), None)).await
+}
+
+/// Wipes user data and snapshots of a stopped AVD.
+#[desktop_command(trust = trusted)]
+#[tauri::command]
+#[specta::specta]
+pub async fn android_avd_wipe(name: String) -> IdeResult<()> {
+    blocking(move || ide_android::wipe_avd_data(&name)).await
+}
+
+/// Deletes an AVD (`<name>.ini` and `<name>.avd/`).
+#[desktop_command(trust = trusted)]
+#[tauri::command]
+#[specta::specta]
+pub async fn android_avd_delete(name: String) -> IdeResult<()> {
+    blocking(move || ide_android::delete_avd(&name)).await
+}
+
+/// Pairs with an Android 11+ device over Wi-Fi (`adb pair <host:port> <code>`).
+#[desktop_command(trust = trusted)]
+#[tauri::command]
+#[specta::specta]
+pub async fn android_adb_pair(host_port: String, code: String) -> IdeResult<String> {
+    blocking(move || ide_android::adb_pair(&host_port, &code, None)).await
+}
+
+/// Connects to an Android device over TCP/IP (`adb connect <host:port>`).
+#[desktop_command(trust = trusted)]
+#[tauri::command]
+#[specta::specta]
+pub async fn android_adb_connect(host_port: String) -> IdeResult<String> {
+    blocking(move || ide_android::adb_connect(&host_port, None)).await
+}
+
+/// Disconnects a networked Android device (`adb disconnect <host:port>`).
+#[desktop_command(trust = trusted)]
+#[tauri::command]
+#[specta::specta]
+pub async fn android_adb_disconnect(host_port: String) -> IdeResult<String> {
+    blocking(move || ide_android::adb_disconnect(&host_port, None)).await
+}
+
+/// Captures a PNG screenshot from `serial` and returns the saved file path.
+#[desktop_command(trust = trusted)]
+#[tauri::command]
+#[specta::specta]
+pub async fn android_screencap(serial: String) -> IdeResult<IpcPath> {
+    blocking(move || ide_android::adb_screencap(&serial, None, None).map(IpcPath)).await
+}
+
+/// Runs a quick device control command (dark mode, layout bounds, keyevent) on `serial`.
+#[desktop_command(trust = trusted)]
+#[tauri::command]
+#[specta::specta]
+pub async fn android_device_quick_control(serial: String, control: AndroidQuickControl) -> IdeResult<()> {
+    blocking(move || ide_android::adb_quick_control(&serial, control, None)).await
 }
 
 /// Lists debuggable (JDWP-capable) processes currently running on `serial`.
@@ -129,15 +213,25 @@ pub async fn ios_simulator_log(
 }
 
 ide_command::desktop_domain!(
+    android_adb_connect,
+    android_adb_disconnect,
+    android_adb_pair,
+    android_avd_create,
+    android_avd_delete,
     android_avd_launch,
+    android_avd_system_images,
+    android_avd_wipe,
     android_avds,
     android_debuggable_processes,
+    android_device_props,
+    android_device_quick_control,
     android_devices,
     android_emulator_stop,
     android_forward_jdwp,
     android_logcat,
     android_process_map,
     android_remove_forward,
+    android_screencap,
     ios_booted_simulators,
     ios_simulator_log
 );

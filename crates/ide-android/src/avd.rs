@@ -2,18 +2,31 @@
 //! (so listing AVDs takes milliseconds without spawning Java `avdmanager`), plus launching and
 //! stopping emulators and reading device properties via `adb`.
 
-use crate::{adb_executable, adb_in_sdk, emulator_executable, emulator_in_sdk, process};
+use crate::{adb_executable, adb_in_sdk, emulator_executable, emulator_in_sdk, process, resolve_sdk};
 use ide_core::process::{own_group, prepare};
 use ide_core::{IdeError, IdeResult};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::collections::HashMap;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 const EMULATOR_STARTUP: Duration = Duration::from_secs(3);
 const ADB_QUICK: Duration = Duration::from_secs(15);
+const AVDMANAGER_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// An installed Android system image under `<sdk>/system-images/android-*/<tag>/<abi>`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AndroidSystemImage {
+    /// Package ID passed to `avdmanager create avd --package <id>`.
+    pub id: String,
+    pub api_level: String,
+    pub tag: String,
+    pub abi: String,
+}
 
 /// An Android Virtual Device configured under `~/.android/avd/`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -117,6 +130,182 @@ fn parse_ini(text: &str) -> HashMap<String, String> {
 
 fn extract_api_from_sysdir(sysdir: &str) -> Option<String> {
     sysdir.split(['/', '\\']).find(|seg| seg.starts_with("android-")).map(str::to_owned)
+}
+
+fn validate_avd_name(name: &str) -> IdeResult<&str> {
+    let trimmed = name.trim();
+    if trimmed.is_empty()
+        || trimmed == "."
+        || trimmed == ".."
+        || !trimmed.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+    {
+        return Err(IdeError::invalid("AVD name may contain only letters, digits, '_', '-' and '.'"));
+    }
+    Ok(trimmed)
+}
+
+fn resolve_avd_folder(avd_dir: &Path, name: &str) -> (PathBuf, PathBuf) {
+    let ini_path = avd_dir.join(format!("{name}.ini"));
+    let folder = std::fs::read_to_string(&ini_path)
+        .ok()
+        .map(|text| parse_ini(&text))
+        .and_then(|ini| ini.get("path").map(PathBuf::from).or_else(|| ini.get("path.rel").map(|rel| avd_dir.join(rel))))
+        .unwrap_or_else(|| avd_dir.join(format!("{name}.avd")));
+    (ini_path, folder)
+}
+
+/// Wipes user data and snapshots of a stopped AVD (`userdata-qemu.img*`, `cache.img*`, `snapshots/`).
+pub fn wipe_avd_data(name: &str) -> IdeResult<()> {
+    let dir = avd_home_dir().ok_or_else(|| IdeError::unavailable("Could not locate AVD home directory"))?;
+    wipe_avd_data_in(&dir, name)
+}
+
+pub fn wipe_avd_data_in(avd_dir: &Path, name: &str) -> IdeResult<()> {
+    let name = validate_avd_name(name)?;
+    let (_, folder) = resolve_avd_folder(avd_dir, name);
+    if !folder.is_dir() {
+        return Err(IdeError::invalid(format!("AVD '{name}' directory does not exist")));
+    }
+    let snapshots = folder.join("snapshots");
+    if snapshots.is_dir() {
+        std::fs::remove_dir_all(&snapshots)?;
+    }
+    if let Ok(entries) = std::fs::read_dir(&folder) {
+        for entry in entries.flatten() {
+            let fname = entry.file_name();
+            let s = fname.to_string_lossy();
+            let wipe = s.starts_with("userdata-qemu.img")
+                || s.starts_with("cache.img")
+                || s.starts_with("encryptionkey.img")
+                || s.ends_with(".lock");
+            if wipe {
+                let p = entry.path();
+                if p.is_dir() {
+                    let _ = std::fs::remove_dir_all(p);
+                } else {
+                    let _ = std::fs::remove_file(p);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Deletes an AVD (`<name>.ini` and `<name>.avd/`).
+pub fn delete_avd(name: &str) -> IdeResult<()> {
+    let dir = avd_home_dir().ok_or_else(|| IdeError::unavailable("Could not locate AVD home directory"))?;
+    delete_avd_in(&dir, name)
+}
+
+pub fn delete_avd_in(avd_dir: &Path, name: &str) -> IdeResult<()> {
+    let name = validate_avd_name(name)?;
+    let (ini_path, folder) = resolve_avd_folder(avd_dir, name);
+    if !ini_path.is_file() && !folder.is_dir() {
+        return Err(IdeError::invalid(format!("AVD '{name}' does not exist")));
+    }
+    if ini_path.is_file() {
+        std::fs::remove_file(&ini_path)?;
+    }
+    // Only delete the referenced folder when it is a `.avd` directory inside `avd_dir` or clearly named `.avd`.
+    if folder.is_dir() && folder.extension().and_then(|e| e.to_str()) == Some("avd") {
+        std::fs::remove_dir_all(&folder)?;
+    }
+    Ok(())
+}
+
+/// Lists installed Android system images under `<sdk>/system-images/`.
+pub fn list_system_images(sdk_root: Option<&Path>) -> Vec<AndroidSystemImage> {
+    let root = sdk_root.map(Path::to_path_buf).or_else(|| resolve_sdk(None, None).map(|info| PathBuf::from(info.root)));
+    let Some(root) = root else { return Vec::new() };
+    list_system_images_in(&root)
+}
+
+pub fn list_system_images_in(sdk_root: &Path) -> Vec<AndroidSystemImage> {
+    let base = sdk_root.join("system-images");
+    let Ok(apis) = std::fs::read_dir(&base) else { return Vec::new() };
+    let mut out = Vec::new();
+    for api_entry in apis.flatten() {
+        if !api_entry.path().is_dir() {
+            continue;
+        }
+        let api = api_entry.file_name().to_string_lossy().into_owned();
+        if !api.starts_with("android-") {
+            continue;
+        }
+        let Ok(tags) = std::fs::read_dir(api_entry.path()) else { continue };
+        for tag_entry in tags.flatten() {
+            if !tag_entry.path().is_dir() {
+                continue;
+            }
+            let tag = tag_entry.file_name().to_string_lossy().into_owned();
+            let Ok(abis) = std::fs::read_dir(tag_entry.path()) else { continue };
+            for abi_entry in abis.flatten() {
+                let abi_dir = abi_entry.path();
+                if !abi_dir.is_dir() {
+                    continue;
+                }
+                if !abi_dir.join("source.properties").is_file() && !abi_dir.join("system.img").is_file() {
+                    continue;
+                }
+                let abi = abi_entry.file_name().to_string_lossy().into_owned();
+                let id = format!("system-images;{api};{tag};{abi}");
+                out.push(AndroidSystemImage { id, api_level: api.clone(), tag: tag.clone(), abi });
+            }
+        }
+    }
+    out.sort_by(|a, b| b.api_level.cmp(&a.api_level).then_with(|| a.tag.cmp(&b.tag)).then_with(|| a.abi.cmp(&b.abi)));
+    out
+}
+
+/// Creates a new AVD using the SDK's `avdmanager create avd` CLI.
+pub fn create_avd(name: &str, package: &str, device: Option<&str>, sdk_root: Option<&Path>) -> IdeResult<()> {
+    let name = validate_avd_name(name)?;
+    let package = package.trim();
+    if package.is_empty() || package.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(IdeError::invalid("A valid system image package ID is required"));
+    }
+    let sdk = resolve_sdk(sdk_root, None).ok_or_else(|| {
+        IdeError::unavailable("Android SDK not found: configure it in Settings > Languages & Frameworks > Android SDK")
+    })?;
+    let avdmanager = sdk.avdmanager.ok_or_else(|| {
+        IdeError::unavailable(
+            "avdmanager was not found in the Android SDK: install Android SDK Command-line Tools (latest)",
+        )
+    })?;
+
+    let mut cmd = Command::new(&avdmanager);
+    cmd.args(["create", "avd", "--force", "--name", name, "--package", package]);
+    if let Some(dev) = device.map(str::trim).filter(|s| !s.is_empty()) {
+        cmd.args(["--device", dev]);
+    }
+    cmd.env("ANDROID_HOME", &sdk.root).env("ANDROID_SDK_ROOT", &sdk.root);
+    cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = prepare(&mut cmd).spawn()?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(b"no\n");
+    }
+    let deadline = Instant::now() + AVDMANAGER_TIMEOUT;
+    loop {
+        if let Some(status) = child.try_wait()? {
+            let output = child.wait_with_output()?;
+            if status.success() {
+                return Ok(());
+            }
+            let err = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+            let out_s = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+            let msg = if !err.is_empty() { err } else { out_s };
+            return Err(IdeError::unavailable(if msg.is_empty() {
+                format!("avdmanager create avd failed ({status})")
+            } else {
+                msg
+            }));
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            return Err(IdeError::unavailable("avdmanager create avd timed out"));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }
 
 /// Launches AVD `avd` detached in its own process group. When `cold_boot` is true, passes
@@ -262,5 +451,52 @@ mod tests {
         assert_eq!(props.sdk_int, Some(36));
         assert_eq!(props.abi.as_deref(), Some("arm64-v8a"));
         assert_eq!(props.avd_name.as_deref(), Some("Pixel_9"));
+    }
+
+    #[test]
+    fn wipes_and_deletes_avd_safely() {
+        let dir = tempfile::tempdir().unwrap();
+        let avd_dir = dir.path();
+        let folder = avd_dir.join("Pixel_9.avd");
+        std::fs::create_dir_all(folder.join("snapshots/default_boot")).unwrap();
+        std::fs::write(avd_dir.join("Pixel_9.ini"), "path.rel=Pixel_9.avd\n").unwrap();
+        std::fs::write(folder.join("config.ini"), "abi.type=arm64-v8a\n").unwrap();
+        std::fs::write(folder.join("userdata-qemu.img.qcow2"), b"data").unwrap();
+        std::fs::write(folder.join("cache.img"), b"cache").unwrap();
+
+        assert!(wipe_avd_data_in(avd_dir, "../escape").is_err());
+        wipe_avd_data_in(avd_dir, "Pixel_9").unwrap();
+        assert!(folder.join("config.ini").is_file(), "config.ini must be preserved");
+        assert!(!folder.join("userdata-qemu.img.qcow2").exists());
+        assert!(!folder.join("cache.img").exists());
+        assert!(!folder.join("snapshots").exists());
+
+        delete_avd_in(avd_dir, "Pixel_9").unwrap();
+        assert!(!avd_dir.join("Pixel_9.ini").exists());
+        assert!(!folder.exists());
+    }
+
+    #[test]
+    fn scans_installed_system_images_descending() {
+        let dir = tempfile::tempdir().unwrap();
+        let sdk = dir.path();
+        for rel in [
+            "system-images/android-35/google_apis/arm64-v8a",
+            "system-images/android-36/google_apis_playstore/arm64-v8a",
+            "system-images/android-34/default/x86_64",
+        ] {
+            let d = sdk.join(rel);
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(d.join("source.properties"), "Pkg.Revision=1\n").unwrap();
+        }
+        let images = list_system_images_in(sdk);
+        assert_eq!(
+            images.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(),
+            vec![
+                "system-images;android-36;google_apis_playstore;arm64-v8a",
+                "system-images;android-35;google_apis;arm64-v8a",
+                "system-images;android-34;default;x86_64",
+            ]
+        );
     }
 }
