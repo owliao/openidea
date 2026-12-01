@@ -1,6 +1,11 @@
 // Gradle's Eclipse model leaves out project dependencies a source set only compiles against
 // (compileOnly, compileOnlyApi), and marks some as test-only. Add each project the main or test
 // compile classpath names, so Java code sees the classes it compiles against.
+//
+// For Android Gradle Plugin (AGP) modules, Gradle's `eclipse` plugin does not populate source
+// folders, `android.jar` bootclasspath, or AAR-extracted API JARs automatically. Populate them
+// during `eclipse.classpath.file.whenMerged` so jdtls resolves `android.*`, `androidx.*`, `R`,
+// and project dependencies cleanly.
 allprojects {
     plugins.withId('java') {
         // `project.`: a bare `apply` in this closure is the init script's own (Gradle 7 fails to create the
@@ -33,6 +38,191 @@ allprojects {
                 }
                 if (main) entry.entryAttributes.remove('test')
                 else if (!entry.entryAttributes.containsKey('test')) entry.entryAttributes['test'] = 'true'
+            }
+        }
+    }
+
+    ['com.android.application', 'com.android.library', 'com.android.dynamic-feature', 'com.android.test'].each { androidId ->
+        plugins.withId(androidId) {
+            project.apply plugin: 'eclipse'
+            eclipse.project {
+                natures 'org.eclipse.jdt.core.javanature'
+            }
+            project.afterEvaluate {
+                try {
+                    def android = project.extensions.findByName('android')
+                    def opts = android?.compileOptions
+                    if (opts?.sourceCompatibility != null) {
+                        eclipse.jdt.sourceCompatibility = opts.sourceCompatibility
+                    }
+                    if (opts?.targetCompatibility != null) {
+                        eclipse.jdt.targetCompatibility = opts.targetCompatibility
+                    }
+                } catch (Throwable ignored) {}
+            }
+
+            eclipse.classpath.file.whenMerged { classpath ->
+                def android = project.extensions.findByName('android')
+                def components = project.extensions.findByName('androidComponents')
+                def frf = project.eclipse.classpath.getFileReferenceFactory()
+
+                // 1. Source folders from Android sourceSets + common generated source dirs.
+                def existingSrc = classpath.entries
+                    .findAll { it instanceof org.gradle.plugins.ide.eclipse.model.SourceFolder }
+                    .collect { it.path } as Set
+                def rootPath = project.projectDir.toPath().toAbsolutePath().normalize()
+                def addSourceDir = { File dir, boolean isTest ->
+                    if (dir == null || !dir.isDirectory()) return
+                    def abs = dir.toPath().toAbsolutePath().normalize()
+                    if (!abs.startsWith(rootPath)) return
+                    def rel = rootPath.relativize(abs).toString().replace('\\', '/')
+                    if (!rel || existingSrc.contains(rel)) return
+                    def folder = new org.gradle.plugins.ide.eclipse.model.SourceFolder(rel, null)
+                    if (isTest) folder.entryAttributes['test'] = 'true'
+                    classpath.entries.add(folder)
+                    existingSrc.add(rel)
+                }
+
+                try {
+                    def sourceSets = android?.sourceSets
+                    if (sourceSets != null) {
+                        def collectDirs = { ss, boolean isTest ->
+                            if (ss == null) return
+                            try { ss.java.srcDirs.each { addSourceDir(it, isTest) } } catch (Throwable ignored) {}
+                            try { ss.kotlin.srcDirs.each { addSourceDir(it, isTest) } } catch (Throwable ignored) {}
+                        }
+                        ['main', 'debug'].each { collectDirs(sourceSets.findByName(it), false) }
+                        ['test', 'testDebug', 'androidTest', 'androidTestDebug'].each { collectDirs(sourceSets.findByName(it), true) }
+                        // Fallback for flavored projects without a plain `debug` source set.
+                        sourceSets.each { ss ->
+                            def n = ss.name
+                            if (n.endsWith('Debug') && !n.startsWith('test') && !n.startsWith('androidTest')) {
+                                collectDirs(ss, false)
+                            }
+                        }
+                    }
+                } catch (Throwable ignored) {}
+
+                def buildDir = project.layout.buildDirectory.get().asFile
+                [
+                    'generated/source/buildConfig/debug',
+                    'generated/source/r/debug',
+                    'generated/ap_generated_sources/debug/out',
+                    'generated/data_binding_base_class_source_out/debug/out',
+                    'generated/aidl_source_output_dir/debug/out',
+                ].each { rel -> addSourceDir(new File(buildDir, rel), false) }
+
+                // 2. Libraries: android.jar bootclasspath, R.jar, and variant compile dependencies (AAR classes + JARs).
+                def existingLibs = classpath.entries
+                    .findAll { it instanceof org.gradle.plugins.ide.eclipse.model.Library }
+                    .collect { it.path } as Set
+                def addLibrary = { File file, boolean isTest, File sourceDir ->
+                    if (file == null || !file.isFile()) return
+                    def canonical = file.absolutePath
+                    if (existingLibs.contains(canonical)) return
+                    def lib = new org.gradle.plugins.ide.eclipse.model.Library(frf.fromFile(file))
+                    if (sourceDir != null && sourceDir.exists()) {
+                        lib.sourcePath = frf.fromFile(sourceDir)
+                    }
+                    if (isTest) lib.entryAttributes['test'] = 'true'
+                    classpath.entries.add(lib)
+                    existingLibs.add(canonical)
+                }
+
+                // Android SDK bootClasspath (`android.jar`, `core-lambda-stubs.jar`, etc.).
+                def bootJars = []
+                try {
+                    def list = components?.sdkComponents?.bootClasspath?.get()
+                    if (list != null) bootJars.addAll(list.collect { it.asFile })
+                } catch (Throwable ignored) {}
+                if (bootJars.isEmpty()) {
+                    try {
+                        def list = android?.bootClasspath
+                        if (list != null) bootJars.addAll(list)
+                    } catch (Throwable ignored) {}
+                }
+                bootJars.each { File jar ->
+                    File srcDir = null
+                    if (jar.name == 'android.jar' && jar.parentFile?.parentFile?.parentFile != null) {
+                        def sdkRoot = jar.parentFile.parentFile.parentFile
+                        def platformName = jar.parentFile.name
+                        def direct = new File(sdkRoot, "sources/${platformName}")
+                        if (direct.isDirectory()) {
+                            srcDir = direct
+                        } else if (platformName.contains('.')) {
+                            def major = new File(sdkRoot, "sources/${platformName.substring(0, platformName.indexOf('.'))}")
+                            if (major.isDirectory()) srcDir = major
+                        }
+                    }
+                    addLibrary(jar, false, srcDir)
+                }
+
+                // Generated R.jar (available after a debug resource build).
+                [
+                    'intermediates/compile_and_runtime_not_namespaced_r_class_jar/debug/processDebugResources/R.jar',
+                    'intermediates/compile_r_class_jar/debug/generateDebugRFile/R.jar',
+                    'intermediates/compile_r_class_jar/debug/R.jar',
+                ].each { rel -> addLibrary(new File(buildDir, rel), false, null) }
+
+                // Resolve variant compile classpath via AGP's `android-classes-jar` artifact transform.
+                def attrType = org.gradle.api.attributes.Attribute.of('artifactType', String)
+                def addConfigJars = { cfg, boolean isTest ->
+                    if (cfg == null) return
+                    try {
+                        def view = cfg.incoming.artifactView {
+                            attributes { attribute(attrType, 'android-classes-jar') }
+                            lenient(true)
+                        }
+                        view.files.files.each { File f ->
+                            if (f.name.endsWith('.jar')) addLibrary(f, isTest, null)
+                        }
+                    } catch (Throwable ignored) {
+                        try {
+                            cfg.resolvedConfiguration.lenientConfiguration.files.each { File f ->
+                                if (f.name.endsWith('.jar')) addLibrary(f, isTest, null)
+                            }
+                        } catch (Throwable ignored2) {}
+                    }
+                }
+
+                def mainCfg = project.configurations.findByName('debugCompileClasspath')
+                    ?: project.configurations.find { it.name.endsWith('DebugCompileClasspath') && !it.name.contains('Test') }
+                    ?: project.configurations.find { it.name.endsWith('CompileClasspath') && !it.name.contains('Test') }
+                def testCfg = project.configurations.findByName('debugUnitTestCompileClasspath')
+                    ?: project.configurations.find { it.name.endsWith('DebugUnitTestCompileClasspath') }
+                    ?: project.configurations.find { it.name.endsWith('UnitTestCompileClasspath') }
+
+                addConfigJars(mainCfg, false)
+                addConfigJars(testCfg, true)
+
+                // 3. Project dependencies (e.g., :app -> :core Android/Java library module).
+                def projectOf = { dep ->
+                    def path
+                    try { path = dep.path } catch (MissingPropertyException ignored) { path = dep.dependencyProject.path }
+                    rootProject.findProject(path)
+                }
+                def wanted = [:]
+                [testCfg, mainCfg].each { cfg ->
+                    if (cfg == null) return
+                    def isMain = (cfg == mainCfg)
+                    cfg.allDependencies.withType(ProjectDependency).each { dep ->
+                        def target = projectOf(dep)
+                        if (target == null || target == project) return
+                        def eclipseName = target.extensions.findByName('eclipse')?.project?.name ?: target.name
+                        wanted['/' + eclipseName] = isMain
+                    }
+                }
+                def existingProjects = classpath.entries.findAll { it instanceof org.gradle.plugins.ide.eclipse.model.ProjectDependency }
+                wanted.each { path, isMain ->
+                    def entry = existingProjects.find { it.path == path }
+                    if (entry == null) {
+                        entry = new org.gradle.plugins.ide.eclipse.model.ProjectDependency(path)
+                        entry.entryAttributes['without_test_code'] = 'true'
+                        classpath.entries.add(entry)
+                    }
+                    if (isMain) entry.entryAttributes.remove('test')
+                    else if (!entry.entryAttributes.containsKey('test')) entry.entryAttributes['test'] = 'true'
+                }
             }
         }
     }

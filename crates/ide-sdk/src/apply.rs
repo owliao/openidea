@@ -609,6 +609,11 @@ pub fn configure_gradle_runtime(cfg: &mut LanguageServerConfig, root: &Path, bui
     if let Some(home) = env.get("JAVA_HOME") {
         gradle.insert("java".into(), json!({"home": home}));
     }
+    for key in ["ANDROID_HOME", "ANDROID_SDK_ROOT"] {
+        if let Some(value) = env.get(key) {
+            cfg.env.entry(key.into()).or_insert_with(|| value.clone());
+        }
+    }
     if gradle.is_empty() {
         return;
     }
@@ -645,10 +650,17 @@ pub fn configure_gradle_classpath(cfg: &mut LanguageServerConfig, dirs: &[PathBu
         tracing::warn!("no directory without spaces for the Gradle classpath init script: {dirs:?}");
         return;
     };
-    merge(
-        cfg.settings.get_or_insert_with(|| json!({})),
-        json!({"java": {"import": {"gradle": {"arguments": ["--init-script", script.to_string_lossy()]}}}}),
-    );
+    let gradle_args =
+        json!({"java": {"import": {"gradle": {"arguments": ["--init-script", script.to_string_lossy()]}}}});
+    merge(cfg.settings.get_or_insert_with(|| json!({})), gradle_args.clone());
+    merge_init_options(cfg, json!({"settings": gradle_args}));
+    // Buildship caches its `--init-script` arguments inside `.settings/org.eclipse.buildship.core.prefs`,
+    // so an updated classpath script needs a fresh workspace to re-run Gradle import.
+    if let Some(index) = cfg.args.iter().position(|arg| arg == "-data")
+        && let Some(workspace) = cfg.args.get_mut(index + 1)
+    {
+        *workspace = format!("{workspace}-cp-{hash:016x}");
+    }
 }
 
 /// Settings › Build Tools › Maven › Automatically download sources and Always update
@@ -3054,6 +3066,8 @@ mod maven_linkage_tests {
         let bare: Vec<&str> = script.lines().filter(|line| line.trim_start().starts_with("apply ")).collect();
         assert!(bare.is_empty(), "{bare:?}");
         assert!(script.contains("project.apply plugin: 'eclipse'"));
+        assert!(script.contains("com.android.application"));
+        assert!(script.contains("android-classes-jar"));
     }
 
     #[test]
