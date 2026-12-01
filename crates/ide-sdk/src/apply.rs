@@ -473,12 +473,17 @@ pub fn gradle_build_env(
 ) -> std::collections::BTreeMap<String, String> {
     let configured = project_jdk(root, settings);
     let installed = crate::java::installed_jdks();
+    let gradle = gradle_distribution_version(build_dir, command);
     let jdk = gradle_run_jdk(
         release.or_else(|| crate::java::project_java_version(build_dir)),
         configured.as_ref(),
         &installed,
-        gradle_distribution_version(build_dir, command),
-    );
+        gradle,
+    )
+    .or_else(|| gradle.and_then(|g| newest_gradle_jdk(g, &installed)))
+    .or_else(|| {
+        std::env::var_os("JAVA_HOME").is_none().then(|| installed.iter().max_by_key(|jdk| jdk.major)).flatten()
+    });
     let env = jdk
         .map(|jdk| std::collections::BTreeMap::from([("JAVA_HOME".into(), jdk.home.to_string_lossy().into_owned())]))
         .unwrap_or_default();

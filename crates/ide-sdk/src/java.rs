@@ -221,6 +221,21 @@ fn scan() -> Vec<Jdk> {
     for (dir, _) in ide_core::version_managers::installs(ide_core::version_managers::Tool::Java) {
         homes.extend([dir.join("Contents/Home"), dir]);
     }
+    // Android Studio ships a bundled JetBrains Runtime (JBR) that works for Gradle/Android builds.
+    if cfg!(target_os = "macos") {
+        homes.push(PathBuf::from("/Applications/Android Studio.app/Contents/jbr/Contents/Home"));
+        if let Some(h) = &home {
+            homes.push(h.join("Applications/Android Studio.app/Contents/jbr/Contents/Home"));
+        }
+    } else if cfg!(windows) {
+        for var in ["ProgramFiles", "ProgramW6432"] {
+            if let Some(dir) = std::env::var_os(var) {
+                homes.push(PathBuf::from(dir).join("Android/Android Studio/jbr"));
+            }
+        }
+    } else {
+        homes.push(PathBuf::from("/opt/android-studio/jbr"));
+    }
     homes.extend(ADDED.lock().unwrap_or_else(|e| e.into_inner()).iter().cloned());
     let mut out: Vec<Jdk> = Vec::new();
     for h in homes {

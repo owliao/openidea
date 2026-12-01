@@ -558,7 +558,10 @@ async fn start_inner(
             .or_else(|| ide_android::resolve_sdk(None, Some(&project_root)).map(|info| PathBuf::from(info.root)));
         let gradle_cmd = ide_sdk::apply::gradle_command(root, &build_dir, &settings);
         let gradle_cmd_str = gradle_cmd.to_string_lossy().into_owned();
-        let gradle_env = ide_sdk::apply::gradle_build_env(root, &build_dir, &gradle_cmd_str, &settings, None);
+        let module = config.extras.params.get("module").map(String::as_str).unwrap_or(":app");
+        let module_dir = ide_run::android::module_dir_for(&build_dir, module);
+        let release = ide_sdk::java::project_java_version(&module_dir);
+        let gradle_env = ide_sdk::apply::gradle_build_env(root, &build_dir, &gradle_cmd_str, &settings, release);
         let run_config = config.clone();
         return host.processes.start_task(
             &project.root,
