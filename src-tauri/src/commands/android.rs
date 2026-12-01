@@ -3,7 +3,7 @@
 use crate::state::AppState;
 use ide_android::{
     AndroidAvd, AndroidDebugProcess, AndroidDevice, AndroidDeviceProps, AndroidQuickControl, AndroidSystemImage,
-    BootedSimulator, LogcatLine,
+    BootedSimulator, DeviceFileEntry, LogcatLine,
 };
 use ide_command::desktop_command;
 use ide_core::ipc_path::IpcPath;
@@ -128,6 +128,77 @@ pub async fn android_device_quick_control(serial: String, control: AndroidQuickC
     blocking(move || ide_android::adb_quick_control(&serial, control, None)).await
 }
 
+/// Lists files inside a directory on an Android device (optionally via `run-as <package>`).
+#[desktop_command(trust = trusted)]
+#[tauri::command]
+#[specta::specta]
+pub async fn android_device_fs_list(
+    serial: String,
+    remote_path: String,
+    run_as_pkg: Option<String>,
+) -> IdeResult<Vec<DeviceFileEntry>> {
+    blocking(move || ide_android::device_fs_list(&serial, &remote_path, run_as_pkg.as_deref(), None)).await
+}
+
+/// Pulls a file from an Android device to `local_path` (or a temporary cache path when omitted).
+#[desktop_command(trust = trusted)]
+#[tauri::command]
+#[specta::specta]
+pub async fn android_device_fs_pull(
+    serial: String,
+    remote_path: String,
+    local_path: Option<String>,
+    run_as_pkg: Option<String>,
+) -> IdeResult<IpcPath> {
+    blocking(move || {
+        let dest = local_path.as_deref().map(std::path::Path::new);
+        ide_android::device_fs_pull(&serial, &remote_path, dest, run_as_pkg.as_deref(), None).map(IpcPath)
+    })
+    .await
+}
+
+/// Pushes a local file to `remote_path` on an Android device.
+#[desktop_command(trust = trusted)]
+#[tauri::command]
+#[specta::specta]
+pub async fn android_device_fs_push(
+    serial: String,
+    local_path: String,
+    remote_path: String,
+    run_as_pkg: Option<String>,
+) -> IdeResult<()> {
+    blocking(move || {
+        ide_android::device_fs_push(
+            &serial,
+            std::path::Path::new(&local_path),
+            &remote_path,
+            run_as_pkg.as_deref(),
+            None,
+        )
+    })
+    .await
+}
+
+/// Creates a directory on an Android device.
+#[desktop_command(trust = trusted)]
+#[tauri::command]
+#[specta::specta]
+pub async fn android_device_fs_mkdir(serial: String, remote_path: String, run_as_pkg: Option<String>) -> IdeResult<()> {
+    blocking(move || ide_android::device_fs_mkdir(&serial, &remote_path, run_as_pkg.as_deref(), None)).await
+}
+
+/// Deletes a file or directory on an Android device.
+#[desktop_command(trust = trusted)]
+#[tauri::command]
+#[specta::specta]
+pub async fn android_device_fs_delete(
+    serial: String,
+    remote_path: String,
+    run_as_pkg: Option<String>,
+) -> IdeResult<()> {
+    blocking(move || ide_android::device_fs_delete(&serial, &remote_path, run_as_pkg.as_deref(), None)).await
+}
+
 /// Lists debuggable (JDWP-capable) processes currently running on `serial`.
 #[desktop_command(trust = trusted)]
 #[tauri::command]
@@ -223,6 +294,11 @@ ide_command::desktop_domain!(
     android_avd_wipe,
     android_avds,
     android_debuggable_processes,
+    android_device_fs_delete,
+    android_device_fs_list,
+    android_device_fs_mkdir,
+    android_device_fs_pull,
+    android_device_fs_push,
     android_device_props,
     android_device_quick_control,
     android_devices,

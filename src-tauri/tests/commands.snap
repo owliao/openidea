@@ -91,6 +91,11 @@ android_avd_system_images                    outside_restricted desktop      bin
 android_avd_wipe                             trusted            desktop      bindings async
 android_avds                                 outside_restricted desktop      bindings async
 android_debuggable_processes                 trusted            desktop      bindings async
+android_device_fs_delete                     trusted            desktop      bindings async
+android_device_fs_list                       trusted            desktop      bindings async
+android_device_fs_mkdir                      trusted            desktop      bindings async
+android_device_fs_pull                       trusted            desktop      bindings async
+android_device_fs_push                       trusted            desktop      bindings async
 android_device_props                         trusted            desktop      bindings async
 android_device_quick_control                 trusted            desktop      bindings async
 android_devices                              trusted            desktop      bindings async

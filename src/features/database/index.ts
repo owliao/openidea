@@ -376,6 +376,44 @@ export function activate(): () => void {
         },
       },
       {
+        id: "db.openSqliteFile",
+        title: "Open SQLite File",
+        category: "Tools",
+        icon: "database",
+        when: "projectOpen",
+        run: async ({ arg }) => {
+          const payload = arg as { path?: string; name?: string } | string | null | undefined;
+          const file = typeof payload === "string" ? payload : payload?.path;
+          if (!file) return;
+          const label = (typeof payload === "object" && payload?.name) || file.split(/[\\/]/).pop() || "SQLite";
+          const current = projectRequest();
+          await loadSources();
+          if (!current()) return;
+          const existing = useDatabase.getState().sources;
+          const match = existing.find((s) => s.driver === "sqlite" && s.file === file);
+          const id = match?.id ?? `sqlite-${Date.now()}`;
+          if (!match) {
+            await call(
+              commands.dbSaveSources([
+                ...existing,
+                {
+                  id,
+                  name: label,
+                  driver: "sqlite",
+                  file,
+                },
+              ]),
+            );
+            await loadSources();
+            if (!current()) return;
+          }
+          toolWindowService().show(DB_TOOL_WINDOW, true);
+          const connected = await connect(id);
+          if (!current() || !connected) return;
+          await loadSchemas(id);
+        },
+      },
+      {
         id: "db.showToolWindow",
         title: "Database",
         category: "Tools",

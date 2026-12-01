@@ -39,6 +39,14 @@ export function activate(): () => void {
           order: 32,
           component: lazyComponent(() => import("./DeviceManagerView").then((m) => m.DeviceManagerView)),
         }),
+        registerToolWindow({
+          id: "android-device-explorer",
+          title: "Device Explorer",
+          icon: "folder",
+          anchor: "right",
+          order: 33,
+          component: lazyComponent(() => import("./DeviceExplorerView").then((m) => m.DeviceExplorerView)),
+        }),
       ];
     } else if (!hasAndroid && disposeToolWindows.length > 0) {
       for (const dispose of disposeToolWindows) dispose();

@@ -279,6 +279,16 @@ export const commands = {
 	androidAvds: () => typedError<AndroidAvd[], IdeError>(__TAURI_INVOKE("android_avds")),
 	/**  Lists debuggable (JDWP-capable) processes currently running on `serial`. */
 	androidDebuggableProcesses: (serial: string) => typedError<AndroidDebugProcess[], IdeError>(__TAURI_INVOKE("android_debuggable_processes", { serial })),
+	/**  Deletes a file or directory on an Android device. */
+	androidDeviceFsDelete: (serial: string, remotePath: string, runAsPkg: string | null) => typedError<null, IdeError>(__TAURI_INVOKE("android_device_fs_delete", { serial, remotePath, runAsPkg })),
+	/**  Lists files inside a directory on an Android device (optionally via `run-as <package>`). */
+	androidDeviceFsList: (serial: string, remotePath: string, runAsPkg: string | null) => typedError<DeviceFileEntry[], IdeError>(__TAURI_INVOKE("android_device_fs_list", { serial, remotePath, runAsPkg })),
+	/**  Creates a directory on an Android device. */
+	androidDeviceFsMkdir: (serial: string, remotePath: string, runAsPkg: string | null) => typedError<null, IdeError>(__TAURI_INVOKE("android_device_fs_mkdir", { serial, remotePath, runAsPkg })),
+	/**  Pulls a file from an Android device to `local_path` (or a temporary cache path when omitted). */
+	androidDeviceFsPull: (serial: string, remotePath: string, localPath: string | null, runAsPkg: string | null) => typedError<IpcPath, IdeError>(__TAURI_INVOKE("android_device_fs_pull", { serial, remotePath, localPath, runAsPkg })),
+	/**  Pushes a local file to `remote_path` on an Android device. */
+	androidDeviceFsPush: (serial: string, localPath: string, remotePath: string, runAsPkg: string | null) => typedError<null, IdeError>(__TAURI_INVOKE("android_device_fs_push", { serial, localPath, remotePath, runAsPkg })),
 	/**  Reads runtime properties (Android release, API level, ABI, AVD name) of a connected device. */
 	androidDeviceProps: (serial: string) => typedError<AndroidDeviceProps, IdeError>(__TAURI_INVOKE("android_device_props", { serial })),
 	/**  Runs a quick device control command (dark mode, layout bounds, keyevent) on `serial`. */
@@ -7384,6 +7394,17 @@ export type DeploymentSettings = {
 export type DeploymentType = "sftp" | "ftp" | 
 /**  FTP secured with `AUTH TLS` (explicit FTPS). */
 "ftps" | "local";
+
+/**  A single entry returned by listing a directory on an Android device. */
+export type DeviceFileEntry = {
+	name: string,
+	path: string,
+	isDir: boolean,
+	isSymlink: boolean,
+	size: number,
+	modified: string,
+	permissions: string,
+};
 
 export type Diagnostic = {
 	range: Range,
