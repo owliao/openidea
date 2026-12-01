@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import type { Channel } from "@tauri-apps/api/core";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { useBuildModel } from "@/platform/buildModel";
 import type { AndroidDevice, IdeError, BootedSimulator, LogcatLine, RequestId } from "@/platform/ipc";
 import { LogcatView } from "./LogcatView";
 import { resetLogcat, useLogcat } from "./store";
@@ -41,6 +42,7 @@ describe("Logcat streams", () => {
     simulators = [];
     mockIPC((cmd, args) => {
       if (cmd === "android_devices") return devices;
+      if (cmd === "android_process_map") return { 101: "com.example.demo", 202: "com.android.systemui" };
       if (cmd === "ios_booted_simulators") return simulators;
       if (cmd === "ios_simulator_log") {
         const { udid, ...rest } = args as { udid: string; request: RequestId; onLines: Channel<LogcatLine[]> };
@@ -125,5 +127,54 @@ describe("Logcat streams", () => {
     simulators = [];
     await act(async () => sim.finish());
     expect(useLogcat.getState().serial).toBe("A");
+  });
+
+  it("populates Android process names for package:mine filtering", async () => {
+    useBuildModel.setState({
+      model: {
+        gradle: [
+          {
+            dir: "",
+            name: "demo",
+            projects: [
+              {
+                path: ":app",
+                name: "app",
+                dir: "app",
+                sourceDirs: [],
+                testDirs: [],
+                resourceDirs: [],
+                testResourceDirs: [],
+                dependencies: [],
+                tasks: [],
+                android: {
+                  kind: "application",
+                  namespace: "com.example.demo",
+                  applicationId: "com.example.demo",
+                  compileSdk: "35",
+                  minSdk: 24,
+                  targetSdk: 35,
+                  defaultVariant: "debug",
+                  variants: [],
+                },
+              },
+            ],
+          },
+        ],
+      } as never,
+    });
+    await act(async () => void render(<LogcatView />));
+    const stream = streams[0]!;
+    act(() => {
+      stream.onLines.onmessage([
+        { time: "11-04 12:52:39.123", pid: 101, tid: 101, level: "info", tag: "App", message: "mine line" },
+        { time: "11-04 12:52:39.124", pid: 202, tid: 202, level: "info", tag: "Sys", message: "other line" },
+      ]);
+    });
+    fireEvent.change(screen.getByRole("textbox", { name: "Filter log lines" }), {
+      target: { value: "package:mine" },
+    });
+    expect(screen.getByText("1 / 2")).toBeVisible();
+    useBuildModel.setState({ model: null });
   });
 });

@@ -59,6 +59,12 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.rowNoWrap {
+  width: max-content;
+  min-width: 100%;
+  white-space: pre;
+  overflow-wrap: normal;
+}
 .row:hover {
   background: var(--bg-hover);
 }
@@ -84,6 +90,20 @@
 .message {
   flex: 1;
   min-width: 0;
+}
+.stackLink {
+  all: unset;
+  color: var(--link);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.stackLink:hover {
+  color: var(--link-hover);
+}
+.stackLink:focus-visible {
+  outline: 1px solid var(--focus-ring);
+  border-radius: 2px;
 }
 
 /* Level colours follow Android Studio: errors red, warnings amber, info default,

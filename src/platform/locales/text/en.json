@@ -4918,5 +4918,22 @@
   "Select Android Process to Debug": "Select Android Process to Debug",
   "No online Android devices found": "No online Android devices found",
   "No debuggable Android processes found on {serial}": "No debuggable Android processes found on {serial}",
-  "Could not attach debugger to Android process": "Could not attach debugger to Android process"
+  "Could not attach debugger to Android process": "Could not attach debugger to Android process",
+  "Save Filter Preset": "Save Filter Preset",
+  "Preset name:": "Preset name:",
+  "e.g. My App Errors": "e.g. My App Errors",
+  "My App (package:mine)": "My App (package:mine)",
+  "Errors Only": "Errors Only",
+  "Save Current Filter as Preset…": "Save Current Filter as Preset…",
+  "Delete Preset": "Delete Preset",
+  "Log exported": "Log exported",
+  "Could not export log": "Could not export log",
+  "Filter by tag \"{tag}\"": "Filter by tag \"{tag}\"",
+  "Exclude tag \"{tag}\"": "Exclude tag \"{tag}\"",
+  "Filter by package \"{pkg}\"": "Filter by package \"{pkg}\"",
+  "Copy Message": "Copy Message",
+  "Clear Device Buffer": "Clear Device Buffer",
+  "Export Log…": "Export Log…",
+  "Filter presets": "Filter presets",
+  "Export log": "Export log"
 }

@@ -5,6 +5,7 @@
 import { create } from "zustand";
 import type { AndroidDevice, BootedSimulator, LogcatLevel, LogcatLine } from "@/platform/ipc";
 import { loadFilters } from "./history";
+import { loadPresets, type FilterPreset } from "./presets";
 
 /** Picker value of a simulator; an Android serial never starts with it. */
 export const IOS_PREFIX = "ios:";
@@ -39,6 +40,12 @@ interface LogcatState {
   query: string;
   /** Filters used before, newest first; ↑/↓ and the toolbar list walk it. */
   history: string[];
+  /** Named filter presets stored locally. */
+  presets: FilterPreset[];
+  /** Android PID -> package/process name map for `package:` / `package:mine` filtering. */
+  processNames: Record<number, string>;
+  /** Wrap long log messages onto multiple lines. */
+  softWrap: boolean;
   /** Freeze the view: lines keep arriving but are only applied when resumed. */
   paused: boolean;
   /** Keep the view on the last line; scrolling up turns it off, the icon turns it back on. */
@@ -57,6 +64,9 @@ export const useLogcat = create<LogcatState>(() => ({
   level: "verbose",
   query: "",
   history: loadFilters(),
+  presets: loadPresets(),
+  processNames: {},
+  softWrap: true,
   paused: false,
   follow: true,
   status: "idle",
@@ -129,6 +139,10 @@ export function setStatus(status: LogcatStatus, error: string | null = null) {
   useLogcat.setState({ status, error });
 }
 
+export function setProcessNames(processNames: Record<number, string>) {
+  useLogcat.setState({ processNames });
+}
+
 export function resetLogcat() {
   pending = [];
   useLogcat.setState({
@@ -137,6 +151,8 @@ export function resetLogcat() {
     devicesError: null,
     loadingDevices: false,
     serial: null,
+    processNames: {},
+    softWrap: true,
     paused: false,
     status: "idle",
     error: null,

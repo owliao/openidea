@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { LogcatLine } from "@/platform/ipc";
-import { LEVEL_CLASS, LEVELS, filterLines, shortTime } from "./model";
-import { compileQuery } from "./query";
+import { LEVEL_CLASS, LEVELS, filterLines, formatExportLines, shortTime } from "./model";
+import { compileQuery, type QueryContext } from "./query";
 
 const line = (level: LogcatLine["level"], tag: string, message: string, pid = 100): LogcatLine => ({
   time: "11-04 12:52:39.123",
@@ -85,7 +85,40 @@ describe("filter expressions", () => {
   });
 
   it("treats an unknown key as plain text", () => {
-    expect(tags("package:com.example")).toEqual([]);
+    expect(tags("unknownkey:com.example")).toEqual([]);
+  });
+
+  it("filters by Android package and package:mine using process map context", () => {
+    const context: QueryContext = {
+      processNames: {
+        100: "com.android.systemui",
+        4242: "com.example.app",
+        4243: "com.example.app:remote",
+      },
+      minePackages: ["com.example.app"],
+    };
+    const appLines = [
+      line("info", "Sys", "sys log", 100),
+      line("info", "Main", "main proc", 4242),
+      line("warn", "Worker", "remote proc", 4243),
+      line("error", "Orphan", "no pid mapping", 9999),
+    ];
+    expect(filterLines(appLines, "verbose", "package:mine", context).map((l) => l.tag)).toEqual(["Main", "Worker"]);
+    expect(filterLines(appLines, "verbose", "pkg:systemui", context).map((l) => l.tag)).toEqual(["Sys"]);
+    expect(filterLines(appLines, "verbose", "package~:^com\\.example\\.app$", context).map((l) => l.tag)).toEqual([
+      "Main",
+    ]);
+    expect(filterLines(appLines, "verbose", "-package:mine", context).map((l) => l.tag)).toEqual(["Sys", "Orphan"]);
+    expect(filterLines(appLines, "verbose", "process:com.example.app", context).map((l) => l.tag)).toEqual([
+      "Main",
+      "Worker",
+    ]);
+  });
+
+  it("formats lines for portable log export", () => {
+    const exported = formatExportLines([lines[3]!, lines[4]!], { 4242: "com.example.app" });
+    expect(exported).toContain("11-04 12:52:39.123 4242-4243 com.example.app E/flutter: IllegalStateException: boom");
+    expect(exported).toContain("--------- beginning of main");
   });
 
   it("ignores an invalid query and says why", () => {

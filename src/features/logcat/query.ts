@@ -2,7 +2,9 @@
  * Logcat filter expressions in the shape Android Studio accepts:
  *
  *   tag:glide            the tag contains "glide"
- *   process:MyApp        the tag before " (": an iOS Simulator line's process
+ *   package:mine         the Android process matches an app package in the open project
+ *   package:com.example  the Android process name contains "com.example" (alias `pkg:`)
+ *   process:MyApp        the iOS Simulator process, or the Android process name
  *   subsystem:com.apple  the tag's "(subsystem:category)" part on iOS Simulator lines
  *   message:boom         the message contains "boom"
  *   pid:4242             the process (or thread) id is 4242
@@ -18,7 +20,14 @@
  */
 import type { LogcatLevel, LogcatLine } from "@/platform/ipc";
 
-export type QueryField = "tag" | "process" | "subsystem" | "message" | "pid" | "level" | "text";
+export type QueryField = "tag" | "package" | "process" | "subsystem" | "message" | "pid" | "level" | "text";
+
+export interface QueryContext {
+  /** Android PID -> process/package name from `android_process_map`. */
+  processNames?: Readonly<Record<number, string>>;
+  /** Application IDs / namespaces belonging to Android modules in the open project. */
+  minePackages?: readonly string[];
+}
 
 export interface QueryTerm {
   field: QueryField;
@@ -35,7 +44,7 @@ type QueryNode =
 
 export interface LogFilter {
   /** Whether a line passes. Every line passes when the query is empty or invalid. */
-  test: (line: LogcatLine) => boolean;
+  test: (line: LogcatLine, context?: QueryContext) => boolean;
   /** Why an invalid query was ignored, or `null`. */
   error: string | null;
 }
@@ -45,6 +54,8 @@ const MESSAGE_FIELD: QueryField = "message";
 
 const FIELD_ALIASES: Record<string, QueryField> = {
   tag: "tag",
+  package: "package",
+  pkg: "package",
   process: "process",
   subsystem: "subsystem",
   message: MESSAGE_FIELD,
@@ -191,7 +202,16 @@ function tagParts(tag: string): [string, string] {
   return open < 0 || !tag.endsWith(")") ? [tag, ""] : [tag.slice(0, open), tag.slice(open + 2, -1)];
 }
 
-function termMatcher(term: QueryTerm): (line: LogcatLine) => boolean {
+function matchesMine(processName: string, minePackages?: readonly string[]): boolean {
+  if (!processName || !minePackages?.length) return false;
+  const proc = processName.toLowerCase();
+  return minePackages.some((pkg) => {
+    const target = pkg.toLowerCase();
+    return proc === target || proc.startsWith(`${target}:`);
+  });
+}
+
+function termMatcher(term: QueryTerm): (line: LogcatLine, context?: QueryContext) => boolean {
   const value = term.value.toLowerCase();
   const named = term.field === "level" ? levels(term.value) : null;
   const pattern = term.regex && term.field !== "level" ? new RegExp(term.value, "i") : null;
@@ -204,9 +224,23 @@ function termMatcher(term: QueryTerm): (line: LogcatLine) => boolean {
   switch (term.field) {
     case "tag":
       return (line) => hit(line.tag);
-    // iOS Simulator tags read "process (subsystem:category)".
+    case "package":
+      if (!term.regex && value === "mine") {
+        return (line, context) => {
+          const proc = context?.processNames?.[line.pid] ?? "";
+          return matchesMine(proc, context?.minePackages);
+        };
+      }
+      return (line, context) => {
+        const proc = context?.processNames?.[line.pid] ?? "";
+        return proc.length > 0 && hit(proc);
+      };
+    // iOS Simulator tags read "process (subsystem:category)"; Android resolves PID via process map.
     case "process":
-      return (line) => hit(tagParts(line.tag)[0]);
+      return (line, context) => {
+        const proc = context?.processNames?.[line.pid];
+        return (proc ? hit(proc) : false) || hit(tagParts(line.tag)[0]);
+      };
     case "subsystem":
       return (line) => hit(tagParts(line.tag)[1]);
     case "message":
@@ -225,21 +259,21 @@ function termMatcher(term: QueryTerm): (line: LogcatLine) => boolean {
   }
 }
 
-function compile(node: QueryNode): (line: LogcatLine) => boolean {
+function compile(node: QueryNode): (line: LogcatLine, context?: QueryContext) => boolean {
   switch (node.kind) {
     case "term":
       return termMatcher(node.term);
     case "not": {
       const inner = compile(node.node);
-      return (line) => !inner(line);
+      return (line, context) => !inner(line, context);
     }
     case "and": {
       const parts = node.nodes.map(compile);
-      return (line) => parts.every((part) => part(line));
+      return (line, context) => parts.every((part) => part(line, context));
     }
     case "or": {
       const parts = node.nodes.map(compile);
-      return (line) => parts.some((part) => part(line));
+      return (line, context) => parts.some((part) => part(line, context));
     }
   }
 }

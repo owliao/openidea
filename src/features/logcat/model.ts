@@ -1,6 +1,6 @@
 /** Logcat tool window: filtering and formatting, independent of React. */
 import type { LogcatLevel, LogcatLine } from "@/platform/ipc";
-import { compileQuery } from "./query";
+import { compileQuery, type QueryContext } from "./query";
 
 /** Severity order of the level filter, least severe first. `unknown` sits last so
  * lines logcat prints outside its message format are never filtered away. */
@@ -25,10 +25,41 @@ export function shortTime(time: string): string {
   return time.length > 6 ? time.slice(6) : time;
 }
 
+const LEVEL_LETTER: Record<LogcatLevel, string> = {
+  verbose: "V",
+  debug: "D",
+  info: "I",
+  warn: "W",
+  error: "E",
+  fatal: "F",
+  unknown: "?",
+};
+
 /** Lines at or above `min`, then only those the query accepts (see `query.ts`). */
-export function filterLines<T extends LogcatLine>(lines: readonly T[], min: LogcatLevel, query: string): readonly T[] {
+export function filterLines<T extends LogcatLine>(
+  lines: readonly T[],
+  min: LogcatLevel,
+  query: string,
+  context?: QueryContext,
+): readonly T[] {
   const floor = LEVELS.indexOf(min);
   const filter = compileQuery(query);
   if (floor === 0 && !query.trim()) return lines;
-  return lines.filter((line) => LEVELS.indexOf(line.level) >= floor && filter.test(line));
+  return lines.filter((line) => LEVELS.indexOf(line.level) >= floor && filter.test(line, context));
+}
+
+/** Renders logcat lines into a portable text export (including resolved package names when available). */
+export function formatExportLines(
+  lines: readonly LogcatLine[],
+  processNames?: Readonly<Record<number, string>>,
+): string {
+  return lines
+    .map((line) => {
+      if (line.level === "unknown" && !line.time && !line.tag) return line.message;
+      const pkg = processNames?.[line.pid];
+      const proc = pkg ? ` ${pkg}` : "";
+      const ids = line.pid ? `${line.pid}-${line.tid}` : "";
+      return `${line.time} ${ids}${proc} ${LEVEL_LETTER[line.level]}/${line.tag}: ${line.message}`.trimStart();
+    })
+    .join("\n");
 }
