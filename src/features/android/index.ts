@@ -10,6 +10,7 @@ import { lazyComponent } from "@/ui";
 import { registerToolWindow } from "@/workbench/contributions";
 import { androidModulesOf, resetAndroidVariants, syncAndroidVariantsProject } from "@/workbench/androidVariants";
 import { attachDebuggerToAndroidProcess } from "./attachDebugger";
+import { clearAndroidLintDiagnostics, runAndroidLint } from "./lint";
 import { registerAndroidResources } from "./resources";
 
 const ANDROID_WHEN = "projectOpen && android.project";
@@ -82,6 +83,22 @@ export function activate(): () => void {
       icon: "debug",
       when: "projectOpen",
       run: () => void attachDebuggerToAndroidProcess(),
+    },
+    {
+      id: "android.runLint",
+      title: "Run Android Lint",
+      category: "Android",
+      icon: "toolwindow-problems",
+      when: ANDROID_WHEN,
+      run: () => void runAndroidLint(),
+    },
+    {
+      id: "android.clearLint",
+      title: "Clear Android Lint Diagnostics",
+      category: "Android",
+      icon: "trash",
+      when: ANDROID_WHEN,
+      run: () => clearAndroidLintDiagnostics(),
     },
   ]);
 

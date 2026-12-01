@@ -11738,5 +11738,11 @@
   "App Data": "应用数据",
   "Connect an Android device or start an emulator to browse device files.": "连接 Android 设备或启动模拟器以浏览设备文件。",
   "Empty directory": "空目录",
-  "Double-click folders to navigate, or double-click .db / .sqlite files to query them.": "双击文件夹进入目录，或双击 .db / .sqlite 文件直接查询数据库。"
+  "Double-click folders to navigate, or double-click .db / .sqlite files to query them.": "双击文件夹进入目录，或双击 .db / .sqlite 文件直接查询数据库。",
+  "Run Android Lint": "运行 Android Lint",
+  "Clear Android Lint Diagnostics": "清除 Android Lint 诊断",
+  "Running Android Lint ({modPath}, {variant})…": "正在运行 Android Lint（{modPath}，{variant}）…",
+  "Android Lint finished": "Android Lint 已完成",
+  "{errors} errors, {warnings} warnings ({count} total)": "{errors} 个错误，{warnings} 个警告（共 {count} 项）",
+  "Android Lint failed": "Android Lint 运行失败"
 }

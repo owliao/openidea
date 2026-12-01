@@ -77,7 +77,7 @@ pub(super) fn detect(root: &Path, out: &mut Vec<RunConfig>) {
     }
 
     let wrapper = gradle_wrapper(root);
-    for (module_path, name, _) in modules {
+    for (module_path, name, mod_dir) in modules {
         let mut params = BTreeMap::new();
         params.insert("module".into(), module_path.clone());
         params.insert("variant".into(), String::new());
@@ -86,10 +86,41 @@ pub(super) fn detect(root: &Path, out: &mut Vec<RunConfig>) {
         params.insert("installFlags".into(), "-r -t".into());
 
         let task = crate::android::assemble_task_for(&module_path, "debug");
-        let mut rc = super::config(format!("android:{module_path}"), name, "android", &wrapper, &[task.as_str()]);
+        let mut rc =
+            super::config(format!("android:{module_path}"), name.clone(), "android", &wrapper, &[task.as_str()]);
         rc.debug_adapter = Some("java".into());
         rc.extras.params = params;
         out.push(rc);
+
+        if mod_dir.join("src/test").is_dir() {
+            let unit_task = if module_path == ":" {
+                "testDebugUnitTest".to_owned()
+            } else {
+                format!("{module_path}:testDebugUnitTest")
+            };
+            out.push(super::config(
+                format!("android-unit-test:{module_path}"),
+                format!("{name} Unit Tests"),
+                "gradle",
+                &wrapper,
+                &[unit_task.as_str()],
+            ));
+        }
+
+        if mod_dir.join("src/androidTest").is_dir() {
+            let instr_task = if module_path == ":" {
+                "connectedDebugAndroidTest".to_owned()
+            } else {
+                format!("{module_path}:connectedDebugAndroidTest")
+            };
+            out.push(super::config(
+                format!("android-instrumented-test:{module_path}"),
+                format!("{name} Instrumented Tests"),
+                "gradle",
+                &wrapper,
+                &[instr_task.as_str()],
+            ));
+        }
     }
 }
 
@@ -102,18 +133,23 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         fs::write(root.join("settings.gradle.kts"), "include(\":app\", \":core\")\n").unwrap();
-        fs::create_dir_all(root.join("app")).unwrap();
+        fs::create_dir_all(root.join("app/src/test")).unwrap();
+        fs::create_dir_all(root.join("app/src/androidTest")).unwrap();
         fs::create_dir_all(root.join("core")).unwrap();
         fs::write(root.join("app/build.gradle.kts"), "plugins { alias(libs.plugins.android.application) }\n").unwrap();
         fs::write(root.join("core/build.gradle.kts"), "plugins { id(\"com.android.library\") }\n").unwrap();
 
         let mut out = Vec::new();
         detect(root, &mut out);
-        assert_eq!(out.len(), 1);
+        assert_eq!(out.len(), 3);
         assert_eq!(out[0].kind, "android");
         assert_eq!(out[0].name, "app");
         assert_eq!(out[0].extras.params.get("module").map(String::as_str), Some(":app"));
         assert_eq!(out[0].debug_adapter.as_deref(), Some("java"));
+        assert_eq!(out[1].name, "app Unit Tests");
+        assert_eq!(out[1].args, vec![":app:testDebugUnitTest"]);
+        assert_eq!(out[2].name, "app Instrumented Tests");
+        assert_eq!(out[2].args, vec![":app:connectedDebugAndroidTest"]);
 
         // Flutter projects own their android/ folder via `flutter run`.
         fs::write(root.join("pubspec.yaml"), "name: demo\n").unwrap();

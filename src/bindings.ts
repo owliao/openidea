@@ -299,6 +299,8 @@ export const commands = {
 	androidEmulatorStop: (serial: string) => typedError<null, IdeError>(__TAURI_INVOKE("android_emulator_stop", { serial })),
 	/**  Forwards a local TCP port to `jdwp:<pid>` on `serial` and returns the allocated port. */
 	androidForwardJdwp: (serial: string, pid: number) => typedError<number, IdeError>(__TAURI_INVOKE("android_forward_jdwp", { serial, pid })),
+	/**  Reads an existing Android Lint XML report (`lint-results-<variant>.xml`) without running Gradle. */
+	androidLintReport: (module: string, variant: string) => typedError<AndroidLintIssue[], IdeError>(__TAURI_INVOKE("android_lint_report", { module, variant })),
 	/**
 	 *  Follows `serial`'s log until the request is cancelled, in batches of lines.
 	 *  `clear` empties the device's buffers first.
@@ -312,6 +314,8 @@ export const commands = {
 	androidResolveResource: (resType: string, name: string) => typedError<AndroidResourceEntry[], IdeError>(__TAURI_INVOKE("android_resolve_resource", { resType, name })),
 	/**  Indexes all Android `res/` declarations in the open project (pure disk scan; safe in restricted mode). */
 	androidResources: () => typedError<AndroidResourceEntry[], IdeError>(__TAURI_INVOKE("android_resources")),
+	/**  Runs Gradle Android Lint (`:<module>:lint<Variant>`) and returns parsed diagnostics. */
+	androidRunLint: (module: string, variant: string) => typedError<AndroidLintIssue[], IdeError>(__TAURI_INVOKE("android_run_lint", { module, variant })),
 	/**  Captures a PNG screenshot from `serial` and returns the saved file path. */
 	androidScreencap: (serial: string) => typedError<IpcPath, IdeError>(__TAURI_INVOKE("android_screencap", { serial })),
 	appBuildInfo: () => __TAURI_INVOKE<BuildInfo>("app_build_info"),
@@ -4389,6 +4393,21 @@ export type AndroidDeviceProps = {
 	sdkInt: number | null,
 	abi: string | null,
 	avdName: string | null,
+};
+
+/**  A single issue reported by Android Lint (`lint-results-<variant>.xml`). */
+export type AndroidLintIssue = {
+	id: string,
+	/**  Normalized severity: `"error"`, `"warning"`, or `"info"`. */
+	severity: string,
+	message: string,
+	category: string,
+	explanation: string | null,
+	path: IpcPath,
+	/**  0-based line number. */
+	line: number,
+	/**  0-based column number. */
+	col: number,
 };
 
 /**

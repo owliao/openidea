@@ -5008,5 +5008,11 @@
   "App Data": "App Data",
   "Connect an Android device or start an emulator to browse device files.": "Connect an Android device or start an emulator to browse device files.",
   "Empty directory": "Empty directory",
-  "Double-click folders to navigate, or double-click .db / .sqlite files to query them.": "Double-click folders to navigate, or double-click .db / .sqlite files to query them."
+  "Double-click folders to navigate, or double-click .db / .sqlite files to query them.": "Double-click folders to navigate, or double-click .db / .sqlite files to query them.",
+  "Run Android Lint": "Run Android Lint",
+  "Clear Android Lint Diagnostics": "Clear Android Lint Diagnostics",
+  "Running Android Lint ({modPath}, {variant})…": "Running Android Lint ({modPath}, {variant})…",
+  "Android Lint finished": "Android Lint finished",
+  "{errors} errors, {warnings} warnings ({count} total)": "{errors} errors, {warnings} warnings ({count} total)",
+  "Android Lint failed": "Android Lint failed"
 }
