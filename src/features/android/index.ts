@@ -7,12 +7,14 @@ import { useBuildModel } from "@/platform/buildModel";
 import { setContext } from "@/platform/context";
 import { useProject } from "@/platform/project";
 import { lazyComponent } from "@/ui";
-import { registerToolWindow } from "@/workbench/contributions";
+import { registerToolWindow, registerWorkbenchBanner } from "@/workbench/contributions";
 import { androidModulesOf, resetAndroidVariants, syncAndroidVariantsProject } from "@/workbench/androidVariants";
+import { AndroidSourcesBanner } from "./AndroidSourcesBanner";
 import { attachDebuggerToAndroidProcess } from "./attachDebugger";
 import { registerDeviceEditSync } from "./deviceSync";
 import { dumpAndroidHeap } from "./dumpHeap";
 import { clearAndroidLintDiagnostics, runAndroidLint } from "./lint";
+import { generateAndroidSources, openMergedAndroidManifest } from "./mergedManifest";
 import { registerAndroidResources } from "./resources";
 
 const ANDROID_WHEN = "projectOpen && android.project";
@@ -70,6 +72,10 @@ export function activate(): () => void {
   const unsubProject = useProject.subscribe(sync);
   const disposeResources = registerAndroidResources();
   const disposeDeviceSync = registerDeviceEditSync();
+  const disposeBanner = registerWorkbenchBanner({
+    id: "android.generatedSources",
+    component: AndroidSourcesBanner,
+  });
   const disposeActions = registerActions([
     {
       id: "android.reloadVariants",
@@ -119,6 +125,30 @@ export function activate(): () => void {
       when: ANDROID_WHEN,
       run: () => clearAndroidLintDiagnostics(),
     },
+    {
+      id: "android.openMergedManifest",
+      title: "Open Merged AndroidManifest.xml",
+      category: "Android",
+      icon: "file-xml",
+      when: ANDROID_WHEN,
+      run: () => void openMergedAndroidManifest(false),
+    },
+    {
+      id: "android.openMergedManifestReport",
+      title: "Open Manifest Merger Report",
+      category: "Android",
+      icon: "file-text",
+      when: ANDROID_WHEN,
+      run: () => void openMergedAndroidManifest(true),
+    },
+    {
+      id: "android.generateSources",
+      title: "Generate Android Sources",
+      category: "Android",
+      icon: "build-project",
+      when: ANDROID_WHEN,
+      run: () => void generateAndroidSources(),
+    },
   ]);
 
   sync();
@@ -128,6 +158,7 @@ export function activate(): () => void {
     unsubProject();
     disposeResources();
     disposeDeviceSync();
+    disposeBanner();
     disposeActions();
     for (const dispose of disposeToolWindows) dispose();
     disposeToolWindows = [];

@@ -313,6 +313,10 @@ export const commands = {
 	androidEmulatorStop: (serial: string) => typedError<null, IdeError>(__TAURI_INVOKE("android_emulator_stop", { serial })),
 	/**  Forwards a local TCP port to `jdwp:<pid>` on `serial` and returns the allocated port. */
 	androidForwardJdwp: (serial: string, pid: number) => typedError<number, IdeError>(__TAURI_INVOKE("android_forward_jdwp", { serial, pid })),
+	/**  Runs Gradle `:<module>:compile<Variant>Sources` to generate Android `R`, BuildConfig and ViewBinding sources. */
+	androidGenerateSources: (module: string, variant: string) => typedError<string, IdeError>(__TAURI_INVOKE("android_generate_sources", { module, variant })),
+	/**  Checks whether generated Android sources (`R`, BuildConfig, ViewBinding) exist for `module`. */
+	androidGeneratedSourcesStatus: (module: string) => typedError<boolean, IdeError>(__TAURI_INVOKE("android_generated_sources_status", { module })),
 	/**  Reads an existing Android Lint XML report (`lint-results-<variant>.xml`) without running Gradle. */
 	androidLintReport: (module: string, variant: string) => typedError<AndroidLintIssue[], IdeError>(__TAURI_INVOKE("android_lint_report", { module, variant })),
 	/**
@@ -322,6 +326,11 @@ export const commands = {
 	androidLogcat: (request: RequestId, serial: string, clear: boolean, onLines: Channel<LogcatLine[]>) => typedError<null, IdeError>(__TAURI_INVOKE("android_logcat", { request, serial, clear, onLines })),
 	/**  Lists discovered ADB wireless mDNS services (`adb mdns services`). */
 	androidMdnsServices: () => typedError<AndroidMdnsService[], IdeError>(__TAURI_INVOKE("android_mdns_services")),
+	/**  Locates AGP's merged `AndroidManifest.xml` and optional merger blame report (pure disk check). */
+	androidMergedManifest: (module: string, variant: string) => typedError<{
+	manifestPath: IpcPath,
+	blamePath: IpcPath | null,
+} | null, IdeError>(__TAURI_INVOKE("android_merged_manifest", { module, variant })),
 	/**  Lists running processes on `serial` as `PID -> process/package name` (for Logcat `package:` filters). */
 	androidProcessMap: (serial: string) => typedError<{ [key in number]: string }, IdeError>(__TAURI_INVOKE("android_process_map", { serial })),
 	/**  Removes a previously created local TCP forward (`adb forward --remove tcp:<port>`). */
@@ -4437,6 +4446,12 @@ export type AndroidMdnsService = {
 	name: string,
 	serviceType: string,
 	address: string,
+};
+
+/**  Locations of an AGP merged `AndroidManifest.xml` and optional merger blame report. */
+export type AndroidMergedManifest = {
+	manifestPath: IpcPath,
+	blamePath: IpcPath | null,
 };
 
 /**

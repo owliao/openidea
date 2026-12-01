@@ -5075,5 +5075,19 @@
   "Enable wireless ADB on port 5555": "Enable wireless ADB on port 5555",
   "Duplicate AVD": "Duplicate AVD",
   "Edit config.ini": "Edit config.ini",
-  "Discovered wireless ADB services (mDNS):": "Discovered wireless ADB services (mDNS):"
+  "Discovered wireless ADB services (mDNS):": "Discovered wireless ADB services (mDNS):",
+  "Open Merged AndroidManifest.xml": "Open Merged AndroidManifest.xml",
+  "Open Manifest Merger Report": "Open Manifest Merger Report",
+  "Generate Android Sources": "Generate Android Sources",
+  "Merged AndroidManifest.xml not found": "Merged AndroidManifest.xml not found",
+  "Build or run Generate Android Sources for {module} ({variant}) first.": "Build or run Generate Android Sources for {module} ({variant}) first.",
+  "Opened merged AndroidManifest.xml": "Opened merged AndroidManifest.xml",
+  "Could not open merged AndroidManifest.xml": "Could not open merged AndroidManifest.xml",
+  "Generating Android sources…": "Generating Android sources…",
+  "Android sources generated": "Android sources generated",
+  "Android source generation failed": "Android source generation failed",
+  "Android generated sources (R, BuildConfig, ViewBinding) are not built yet.": "Android generated sources (R, BuildConfig, ViewBinding) are not built yet.",
+  "Generating…": "Generating…",
+  "Generate Sources": "Generate Sources",
+  "Android permission": "Android permission"
 }

@@ -557,7 +557,9 @@ pub fn gradle_env(
     if let Some(home) = setting_path(root, &s.languages.java.gradle.user_home) {
         env.insert("GRADLE_USER_HOME".into(), home.to_string_lossy().into_owned());
     }
-    if let Some(home) = setting_path(root, &s.languages.android.sdk) {
+    if let Some(home) = setting_path(root, &s.languages.android.sdk)
+        .or_else(|| ide_android::resolve_sdk(None, Some(root)).map(|info| PathBuf::from(info.root)))
+    {
         let value = home.to_string_lossy().into_owned();
         env.insert("ANDROID_HOME".into(), value.clone());
         env.insert("ANDROID_SDK_ROOT".into(), value);
@@ -1458,6 +1460,28 @@ pub fn configure_server(cfg: &mut LanguageServerConfig, root: &Path, server_root
                 cfg.args.push(format!("--jvm-arg={arg}"));
             }
         }
+    }
+
+    if name == "kotlin-lsp" {
+        // Ensure kotlin-lsp's embedded Gradle import sees the configured/detected Android SDK
+        // and Gradle user home even when launched as a macOS GUI app without shell env.
+        if let Some(sdk) = setting_path(root, &s.languages.android.sdk)
+            .or_else(|| ide_android::resolve_sdk(None, Some(root)).map(|info| PathBuf::from(info.root)))
+        {
+            let value = sdk.to_string_lossy().into_owned();
+            cfg.env.entry("ANDROID_HOME".into()).or_insert_with(|| value.clone());
+            cfg.env.entry("ANDROID_SDK_ROOT".into()).or_insert(value);
+        }
+        if let Some(home) = setting_path(root, &s.languages.java.gradle.user_home) {
+            cfg.env.entry("GRADLE_USER_HOME".into()).or_insert_with(|| home.to_string_lossy().into_owned());
+        }
+    }
+
+    if name == "clangd"
+        && !cfg.args.iter().any(|a| a.starts_with("--compile-commands-dir"))
+        && let Some(dir) = find_android_cxx_compile_commands_dir(root)
+    {
+        cfg.args.push(format!("--compile-commands-dir={}", dir.to_string_lossy()));
     }
 
     if name == "java-analyzer" {
@@ -3353,5 +3377,82 @@ mod biome_tests {
         s.tools
             .insert("biome".into(), ide_core::settings::ToolSettings { path: custom.to_string_lossy().into_owned() });
         assert_eq!(configured(&s, &web), custom);
+    }
+}
+
+/// Discovers the newest AGP NDK CMake `compile_commands.json` directory under `<root>/.cxx/`
+/// or any first-level module's `<module>/.cxx/` so `clangd` resolves JNI/NDK headers automatically.
+pub fn find_android_cxx_compile_commands_dir(root: &Path) -> Option<PathBuf> {
+    let mut cxx_roots = Vec::new();
+    let root_cxx = root.join(".cxx");
+    if root_cxx.is_dir() {
+        cxx_roots.push(root_cxx);
+    }
+    if let Ok(entries) = std::fs::read_dir(root) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_dir() {
+                let mod_cxx = p.join(".cxx");
+                if mod_cxx.is_dir() {
+                    cxx_roots.push(mod_cxx);
+                }
+            }
+        }
+    }
+    let mut best: Option<(std::time::SystemTime, PathBuf)> = None;
+    for base in cxx_roots {
+        collect_compile_commands_dirs(&base, 0, &mut best);
+    }
+    best.map(|(_, dir)| dir)
+}
+
+fn collect_compile_commands_dirs(dir: &Path, depth: usize, best: &mut Option<(std::time::SystemTime, PathBuf)>) {
+    if depth > 5 {
+        return;
+    }
+    let candidate = dir.join("compile_commands.json");
+    if candidate.is_file() {
+        let mtime = candidate.metadata().and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
+        if best.as_ref().is_none_or(|(prev, _)| mtime >= *prev) {
+            *best = Some((mtime, dir.to_path_buf()));
+        }
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            collect_compile_commands_dirs(&p, depth + 1, best);
+        }
+    }
+}
+
+#[cfg(test)]
+mod android_lsp_tests {
+    use super::*;
+
+    #[test]
+    fn configures_kotlin_lsp_android_sdk_and_clangd_cxx_compile_commands() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let sdk = root.join("android-sdk");
+        std::fs::create_dir_all(&sdk).unwrap();
+
+        let cxx = root.join("app/.cxx/Debug/1a2b3c/arm64-v8a");
+        std::fs::create_dir_all(&cxx).unwrap();
+        std::fs::write(cxx.join("compile_commands.json"), "[]").unwrap();
+
+        let mut settings = Settings::default();
+        settings.languages.android.sdk = sdk.to_string_lossy().into_owned();
+
+        let mut kt = custom_server("kotlin-lsp", &LanguageServerSettings::default());
+        configure_server(&mut kt, root, root, &settings);
+        assert_eq!(kt.env.get("ANDROID_HOME").map(String::as_str), Some(sdk.to_string_lossy().as_ref()));
+        assert_eq!(kt.env.get("ANDROID_SDK_ROOT").map(String::as_str), Some(sdk.to_string_lossy().as_ref()));
+
+        let mut clangd = custom_server("clangd", &LanguageServerSettings::default());
+        configure_server(&mut clangd, root, root, &settings);
+        let expected_arg = format!("--compile-commands-dir={}", cxx.to_string_lossy());
+        assert!(clangd.args.contains(&expected_arg), "args={:?}", clangd.args);
     }
 }

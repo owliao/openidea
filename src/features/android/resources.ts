@@ -4,6 +4,7 @@
  *    `@<type>/<name>` in XML, and `android:name=".MainActivity"` in `AndroidManifest.xml`.
  *  - Inline color swatches for Android `#RGB` / `#ARGB` / `#RRGGBB` / `#AARRGGBB` literals in XML.
  */
+import type { CompletionContext, CompletionResult, CompletionSource } from "@codemirror/autocomplete";
 import { EditorState, RangeSetBuilder } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import {
@@ -17,7 +18,7 @@ import { locationItems, navigateTo } from "@/editor/lsp/navigation";
 import { caretAnchor, openPopup } from "@/editor/lsp/popupStore";
 import { useBuildModel } from "@/platform/buildModel";
 import { tx } from "@/platform/i18n";
-import { call, commands, type Location } from "@/platform/ipc";
+import { call, commands, type AndroidResourceEntry, type Location } from "@/platform/ipc";
 import { gitRevisionOf } from "@/platform/virtualDocs";
 import { androidModulesOf } from "@/workbench/androidVariants";
 
@@ -254,6 +255,104 @@ async function showTargets(view: EditorView, offset: number, targets: Location[]
   });
 }
 
+export const ANDROID_PERMISSIONS: readonly string[] = [
+  "android.permission.ACCESS_COARSE_LOCATION",
+  "android.permission.ACCESS_FINE_LOCATION",
+  "android.permission.ACCESS_NETWORK_STATE",
+  "android.permission.ACCESS_WIFI_STATE",
+  "android.permission.BLUETOOTH",
+  "android.permission.BLUETOOTH_ADMIN",
+  "android.permission.BLUETOOTH_CONNECT",
+  "android.permission.BLUETOOTH_SCAN",
+  "android.permission.CAMERA",
+  "android.permission.CHANGE_NETWORK_STATE",
+  "android.permission.CHANGE_WIFI_STATE",
+  "android.permission.FOREGROUND_SERVICE",
+  "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
+  "android.permission.FOREGROUND_SERVICE_LOCATION",
+  "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+  "android.permission.INTERNET",
+  "android.permission.NFC",
+  "android.permission.POST_NOTIFICATIONS",
+  "android.permission.READ_CALENDAR",
+  "android.permission.READ_CONTACTS",
+  "android.permission.READ_EXTERNAL_STORAGE",
+  "android.permission.READ_MEDIA_AUDIO",
+  "android.permission.READ_MEDIA_IMAGES",
+  "android.permission.READ_MEDIA_VIDEO",
+  "android.permission.READ_PHONE_STATE",
+  "android.permission.RECEIVE_BOOT_COMPLETED",
+  "android.permission.RECORD_AUDIO",
+  "android.permission.REQUEST_INSTALL_PACKAGES",
+  "android.permission.SCHEDULE_EXACT_ALARM",
+  "android.permission.SYSTEM_ALERT_WINDOW",
+  "android.permission.USE_BIOMETRIC",
+  "android.permission.VIBRATE",
+  "android.permission.WAKE_LOCK",
+  "android.permission.WRITE_EXTERNAL_STORAGE",
+];
+
+let cachedResources: { at: number; items: AndroidResourceEntry[] } | null = null;
+
+async function loadProjectResources(): Promise<AndroidResourceEntry[]> {
+  const now = Date.now();
+  if (cachedResources && now - cachedResources.at < 5000) return cachedResources.items;
+  const items = await call(commands.androidResources()).catch(() => []);
+  cachedResources = { at: now, items };
+  return items;
+}
+
+/** CodeMirror completion source for `AndroidManifest.xml` permissions and XML `@<type>/<name>` references. */
+export function androidXmlCompletionSource(
+  path: string,
+  fetchResources: () => Promise<AndroidResourceEntry[]> = loadProjectResources,
+): CompletionSource {
+  return async (context: CompletionContext): Promise<CompletionResult | null> => {
+    const line = context.state.doc.lineAt(context.pos);
+    const before = line.text.slice(0, context.pos - line.from);
+
+    if (path.endsWith("AndroidManifest.xml")) {
+      const permMatch = /<uses-permission[^>]*android:name\s*=\s*"([A-Za-z0-9_.]*)$/.exec(before);
+      if (permMatch) {
+        const prefix = permMatch[1] ?? "";
+        const from = context.pos - prefix.length;
+        const lower = prefix.toLowerCase();
+        const options = ANDROID_PERMISSIONS.filter((p) => p.toLowerCase().includes(lower)).map((p) => ({
+          label: p,
+          type: "constant",
+          detail: "Android permission",
+        }));
+        return options.length ? { from, options } : null;
+      }
+    }
+
+    const resMatch = /@([a-z][a-z0-9_]*)\/([A-Za-z0-9_.]*)$/.exec(before);
+    if (resMatch) {
+      const resType = resMatch[1]!;
+      const prefix = resMatch[2] ?? "";
+      const from = context.pos - prefix.length;
+      const entries = await fetchResources();
+      const seen = new Set<string>();
+      const lower = prefix.toLowerCase();
+      const options = [];
+      for (const e of entries) {
+        if (e.resType !== resType) continue;
+        if (seen.has(e.name)) continue;
+        if (lower && !e.name.toLowerCase().includes(lower)) continue;
+        seen.add(e.name);
+        options.push({
+          label: e.name,
+          type: "variable",
+          detail: e.value ?? `@${resType}/${e.name}`,
+        });
+      }
+      return options.length ? { from, options } : null;
+    }
+
+    return null;
+  };
+}
+
 export function registerAndroidResources(): () => void {
   const offNav = registerNavigationProvider(async (view, offset) => {
     const doc = docOf(view);
@@ -292,8 +391,11 @@ export function registerAndroidResources(): () => void {
           definition.canHandle?.(state, pos) ? [{ [CONTRIBUTED_DEFINITION]: definition }] : [],
         ),
       ];
-      if (ctx.language === "xml" && ctx.path.includes("/res/")) {
-        exts.push(xmlColorSwatches);
+      if (ctx.language === "xml") {
+        exts.push(EditorState.languageData.of(() => [{ openideaCompletion: androidXmlCompletionSource(ctx.path) }]));
+        if (ctx.path.includes("/res/")) {
+          exts.push(xmlColorSwatches);
+        }
       }
       return exts;
     },

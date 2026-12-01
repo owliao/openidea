@@ -11803,5 +11803,19 @@
   "Enable wireless ADB on port 5555": "开启 5555 端口无线 ADB",
   "Duplicate AVD": "复制 AVD",
   "Edit config.ini": "编辑 config.ini",
-  "Discovered wireless ADB services (mDNS):": "已发现无线 ADB 服务 (mDNS)："
+  "Discovered wireless ADB services (mDNS):": "已发现无线 ADB 服务 (mDNS)：",
+  "Open Merged AndroidManifest.xml": "打开合并后的 AndroidManifest.xml",
+  "Open Manifest Merger Report": "打开 Manifest 合并报告",
+  "Generate Android Sources": "生成 Android 源码",
+  "Merged AndroidManifest.xml not found": "未找到合并后的 AndroidManifest.xml",
+  "Build or run Generate Android Sources for {module} ({variant}) first.": "请先为 {module} ({variant}) 执行构建或“生成 Android 源码”。",
+  "Opened merged AndroidManifest.xml": "已打开合并后的 AndroidManifest.xml",
+  "Could not open merged AndroidManifest.xml": "无法打开合并后的 AndroidManifest.xml",
+  "Generating Android sources…": "正在生成 Android 源码…",
+  "Android sources generated": "Android 源码已生成",
+  "Android source generation failed": "生成 Android 源码失败",
+  "Android generated sources (R, BuildConfig, ViewBinding) are not built yet.": "Android 生成源码（R、BuildConfig、ViewBinding）尚未构建。",
+  "Generating…": "正在生成…",
+  "Generate Sources": "生成源码",
+  "Android permission": "Android 权限"
 }

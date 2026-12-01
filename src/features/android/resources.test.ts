@@ -1,5 +1,7 @@
+import { CompletionContext } from "@codemirror/autocomplete";
+import { EditorState } from "@codemirror/state";
 import { describe, expect, it } from "vitest";
-import { androidHexToCss, detectAndroidReference } from "./resources";
+import { androidHexToCss, androidXmlCompletionSource, detectAndroidReference } from "./resources";
 
 describe("Android resource navigation helpers", () => {
   it("converts Android #ARGB and #AARRGGBB hex colors to CSS format", () => {
@@ -37,5 +39,29 @@ describe("Android resource navigation helpers", () => {
       manifest.indexOf("MainActivity"),
     );
     expect(hit).toMatchObject({ kind: "manifest-class", fqn: "com.example.demo.MainActivity" });
+  });
+
+  it("completes AndroidManifest permissions and XML @string/ resources", async () => {
+    const manifestDoc = '<uses-permission android:name="android.permission.INT" />';
+    const manifestState = EditorState.create({ doc: manifestDoc });
+    const manifestSource = androidXmlCompletionSource("/p/app/src/main/AndroidManifest.xml", async () => []);
+    const permRes = await manifestSource(new CompletionContext(manifestState, manifestDoc.indexOf('INT"') + 3, true));
+    expect(permRes?.options.some((o) => o.label === "android.permission.INTERNET")).toBe(true);
+
+    const layoutDoc = '<TextView android:text="@string/app" />';
+    const layoutState = EditorState.create({ doc: layoutDoc });
+    const layoutSource = androidXmlCompletionSource("/p/app/src/main/res/layout/main.xml", async () => [
+      {
+        resType: "string",
+        name: "app_name",
+        qualifier: "",
+        value: "Demo",
+        path: "/p/app/src/main/res/values/strings.xml",
+        line: 1,
+        col: 10,
+      },
+    ]);
+    const res = await layoutSource(new CompletionContext(layoutState, layoutDoc.indexOf('app"') + 3, true));
+    expect(res?.options).toEqual([{ label: "app_name", type: "variable", detail: "Demo" }]);
   });
 });

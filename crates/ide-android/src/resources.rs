@@ -386,4 +386,82 @@ mod tests {
         assert_eq!(logo.len(), 1);
         assert_eq!(logo[0].qualifier, "hdpi");
     }
+
+    #[test]
+    fn finds_agp_merged_manifest_blame_and_generated_sources() {
+        let dir = tempfile::tempdir().unwrap();
+        let mod_dir = dir.path().join("app");
+        assert!(!has_generated_android_sources(&mod_dir));
+        assert!(find_merged_manifest(&mod_dir, "debug").is_none());
+
+        let merged = mod_dir.join("build/intermediates/merged_manifest/debug/processDebugMainManifest");
+        let logs = mod_dir.join("build/outputs/logs");
+        std::fs::create_dir_all(&merged).unwrap();
+        std::fs::create_dir_all(&logs).unwrap();
+        std::fs::create_dir_all(mod_dir.join("build/generated/source/buildConfig/debug")).unwrap();
+        std::fs::write(merged.join("AndroidManifest.xml"), "<manifest/>").unwrap();
+        std::fs::write(logs.join("manifest-merger-debug-report.txt"), "MERGED").unwrap();
+
+        assert!(has_generated_android_sources(&mod_dir));
+        let found = find_merged_manifest(&mod_dir, "debug").unwrap();
+        assert_eq!(found.manifest_path.0, merged.join("AndroidManifest.xml"));
+        assert_eq!(found.blame_path.unwrap().0, logs.join("manifest-merger-debug-report.txt"));
+        assert_eq!(generate_sources_task_for(":app", "debug"), ":app:compileDebugSources");
+    }
+}
+
+/// Locations of an AGP merged `AndroidManifest.xml` and optional merger blame report.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AndroidMergedManifest {
+    pub manifest_path: IpcPath,
+    pub blame_path: Option<IpcPath>,
+}
+
+fn capitalize_first(s: &str) -> String {
+    let mut chars = s.chars();
+    match chars.next() {
+        Some(c) => format!("{}{}", c.to_uppercase(), chars.as_str()),
+        None => String::new(),
+    }
+}
+
+/// Returns the Gradle task name that generates Android sources (`R`, BuildConfig, ViewBinding, KSP/KAPT).
+pub fn generate_sources_task_for(module: &str, variant: &str) -> String {
+    let cap = capitalize_first(variant);
+    let prefix = module.trim_end_matches(':');
+    if prefix.is_empty() { format!(":compile{cap}Sources") } else { format!("{prefix}:compile{cap}Sources") }
+}
+
+/// Checks whether AGP has generated sources (`R`, BuildConfig, ViewBinding, etc.) for `module_dir`.
+pub fn has_generated_android_sources(module_dir: &Path) -> bool {
+    let build = module_dir.join("build");
+    if !build.is_dir() {
+        return false;
+    }
+    build.join("generated").is_dir()
+        || build.join("intermediates/compile_and_runtime_not_namespaced_r_class_jar").is_dir()
+        || build.join("intermediates/runtime_symbol_list").is_dir()
+}
+
+/// Locates the AGP merged `AndroidManifest.xml` and merger blame report for `module_dir` and `variant`.
+pub fn find_merged_manifest(module_dir: &Path, variant: &str) -> Option<AndroidMergedManifest> {
+    let cap = capitalize_first(variant);
+    let candidates = [
+        module_dir.join(format!(
+            "build/intermediates/merged_manifest/{variant}/process{cap}MainManifest/AndroidManifest.xml"
+        )),
+        module_dir.join(format!(
+            "build/intermediates/merged_manifests/{variant}/process{cap}MainManifest/AndroidManifest.xml"
+        )),
+        module_dir.join(format!("build/intermediates/merged_manifests/{variant}/AndroidManifest.xml")),
+        module_dir.join(format!(
+            "build/intermediates/packaged_manifests/{variant}/process{cap}ManifestForPackage/AndroidManifest.xml"
+        )),
+        module_dir.join(format!("build/intermediates/packaged_manifests/{variant}/AndroidManifest.xml")),
+    ];
+    let manifest_path = candidates.into_iter().find(|p| p.is_file())?;
+    let blame_candidate = module_dir.join(format!("build/outputs/logs/manifest-merger-{variant}-report.txt"));
+    let blame_path = blame_candidate.is_file().then(|| IpcPath(blame_candidate));
+    Some(AndroidMergedManifest { manifest_path: IpcPath(manifest_path), blame_path })
 }
