@@ -4198,7 +4198,9 @@ dependencies = [
 name = "ide-android"
 version = "0.1.56"
 dependencies = [
+ "base64 0.22.1",
  "dunce",
+ "flate2",
  "ide-core",
  "serde",
  "serde_json",

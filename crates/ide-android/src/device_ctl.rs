@@ -42,6 +42,7 @@ pub enum AndroidQuickControl {
     LayoutBounds { enabled: bool },
     KeyEvent { keycode: u32 },
     FontScale { scale: String },
+    Rotate { rotation: u8 },
 }
 
 fn resolve_adb(sdk_root: Option<&Path>) -> IdeResult<PathBuf> {
@@ -192,7 +193,23 @@ pub fn adb_quick_control(serial: &str, control: AndroidQuickControl, sdk_root: O
                 return Err(IdeError::unavailable(format!("Failed to set font scale: {}", out.stderr.trim())));
             }
         }
+        AndroidQuickControl::Rotate { rotation } => {
+            if rotation > 3 {
+                return Err(IdeError::invalid("Screen rotation must be 0, 1, 2, or 3"));
+            }
+            let rot = rotation.to_string();
+            let mut lock = Command::new(&adb);
+            lock.args(["-s", serial, "shell", "settings", "put", "system", "accelerometer_rotation", "0"]);
+            let _ = process::run(lock, ADB_QUICK, None);
+            let mut cmd = Command::new(&adb);
+            cmd.args(["-s", serial, "shell", "settings", "put", "system", "user_rotation", &rot]);
+            let out = process::run(cmd, ADB_QUICK, None)?;
+            if !out.success {
+                return Err(IdeError::unavailable(format!("Failed to rotate screen: {}", out.stderr.trim())));
+            }
+        }
     }
+    crate::notify_mirror_activity(serial);
     Ok(())
 }
 

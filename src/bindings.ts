@@ -341,14 +341,22 @@ export const commands = {
 	androidResources: () => typedError<AndroidResourceEntry[], IdeError>(__TAURI_INVOKE("android_resources")),
 	/**  Runs Gradle Android Lint (`:<module>:lint<Variant>`) and returns parsed diagnostics. */
 	androidRunLint: (module: string, variant: string) => typedError<AndroidLintIssue[], IdeError>(__TAURI_INVOKE("android_run_lint", { module, variant })),
+	/**  Streams live screen frames from `serial` until `request` is cancelled. */
+	androidScreenMirror: (request: RequestId, serial: string, maxDim: number | null, onFrame: Channel<AndroidScreenFrame>) => typedError<null, IdeError>(__TAURI_INVOKE("android_screen_mirror", { request, serial, maxDim, onFrame })),
 	/**  Captures a PNG screenshot from `serial` and returns the saved file path. */
 	androidScreencap: (serial: string) => typedError<IpcPath, IdeError>(__TAURI_INVOKE("android_screencap", { serial })),
 	/**  Starts recording `serial`'s screen to a temporary device `.mp4`. */
 	androidScreenrecordStart: (serial: string) => typedError<string, IdeError>(__TAURI_INVOKE("android_screenrecord_start", { serial })),
 	/**  Stops an active screen recording on `serial` and returns the pulled local `.mp4` path. */
 	androidScreenrecordStop: (serial: string) => typedError<IpcPath, IdeError>(__TAURI_INVOKE("android_screenrecord_stop", { serial })),
+	/**  Types text into the focused input field on `serial`. */
+	androidUiInputText: (serial: string, text: string) => typedError<null, IdeError>(__TAURI_INVOKE("android_ui_input_text", { serial, text })),
 	/**  Captures a combined screenshot + `uiautomator` UI hierarchy snapshot for Layout Inspector. */
 	androidUiSnapshot: (serial: string) => typedError<AndroidUiSnapshot, IdeError>(__TAURI_INVOKE("android_ui_snapshot", { serial })),
+	/**  Sends a swipe/drag/long-press gesture from `(x1, y1)` to `(x2, y2)` over `duration_ms` on `serial`. */
+	androidUiSwipe: (serial: string, x1: number, y1: number, x2: number, y2: number, durationMs: number) => typedError<null, IdeError>(__TAURI_INVOKE("android_ui_swipe", { serial, x1, y1, x2, y2, durationMs })),
+	/**  Sends a touch tap at native device pixel coordinates `(x, y)` on `serial`. */
+	androidUiTap: (serial: string, x: number, y: number) => typedError<null, IdeError>(__TAURI_INVOKE("android_ui_tap", { serial, x, y })),
 	appBuildInfo: () => __TAURI_INVOKE<BuildInfo>("app_build_info"),
 	/**  A window vetoed the quit (user cancelled its unsaved-changes prompt). */
 	appCancelQuit: () => __TAURI_INVOKE<void>("app_cancel_quit"),
@@ -4496,7 +4504,7 @@ export type AndroidModuleInfo_Serialize = {
 export type AndroidModuleKind = "application" | "library" | "dynamicFeature" | "test";
 
 /**  A quick control action executed on a connected Android device via `adb shell`. */
-export type AndroidQuickControl = { kind: "darkMode"; enabled: boolean } | { kind: "layoutBounds"; enabled: boolean } | { kind: "keyEvent"; keycode: number } | { kind: "fontScale"; scale: string };
+export type AndroidQuickControl = { kind: "darkMode"; enabled: boolean } | { kind: "layoutBounds"; enabled: boolean } | { kind: "keyEvent"; keycode: number } | { kind: "fontScale"; scale: string } | { kind: "rotate"; rotation: number };
 
 /**  A single Android resource declaration located inside a project's `res/` directory. */
 export type AndroidResourceEntry = {
@@ -4513,6 +4521,22 @@ export type AndroidResourceEntry = {
 	line: number,
 	/**  0-based UTF-16 column offset. */
 	col: number,
+};
+
+/**  One captured screen frame delivered to the live preview viewport. */
+export type AndroidScreenFrame = {
+	/**  Standard base64-encoded PNG bytes (without `data:` prefix). */
+	pngBase64: string,
+	/**  Native device width in pixels (used to map pointer events back to exact device coords). */
+	deviceWidth: number,
+	/**  Native device height in pixels. */
+	deviceHeight: number,
+	/**  Encoded preview image width in pixels. */
+	previewWidth: number,
+	/**  Encoded preview image height in pixels. */
+	previewHeight: number,
+	/**  Monotonically increasing frame counter. */
+	seq: number,
 };
 
 /**  Tools and installed packages found inside an Android SDK directory. */

@@ -3,7 +3,7 @@
 use crate::state::AppState;
 use ide_android::{
     AndroidAvd, AndroidDebugProcess, AndroidDevice, AndroidDeviceProps, AndroidMdnsService, AndroidQuickControl,
-    AndroidSystemImage, AndroidUiSnapshot, BootedSimulator, DeviceFileEntry, LogcatLine,
+    AndroidScreenFrame, AndroidSystemImage, AndroidUiSnapshot, BootedSimulator, DeviceFileEntry, LogcatLine,
 };
 use ide_command::desktop_command;
 use ide_core::ipc_path::IpcPath;
@@ -361,6 +361,52 @@ pub async fn android_device_fs_rename(
         .await
 }
 
+/// Streams live screen frames from `serial` until `request` is cancelled.
+#[desktop_command(trust = trusted)]
+#[tauri::command]
+#[specta::specta]
+pub async fn android_screen_mirror(
+    state: State<'_, AppState>,
+    request: RequestId,
+    serial: String,
+    max_dim: Option<u32>,
+    on_frame: Channel<AndroidScreenFrame>,
+) -> IdeResult<()> {
+    let cancel = state.begin_request(request);
+    let result = blocking(move || {
+        ide_android::stream_device_screen(&serial, max_dim, &cancel, None, &mut |frame| {
+            let _ = on_frame.send(frame);
+        })
+    })
+    .await;
+    state.end_request(request);
+    result
+}
+
+/// Sends a touch tap at native device pixel coordinates `(x, y)` on `serial`.
+#[desktop_command(trust = trusted)]
+#[tauri::command]
+#[specta::specta]
+pub async fn android_ui_tap(serial: String, x: i32, y: i32) -> IdeResult<()> {
+    blocking(move || ide_android::adb_ui_tap(&serial, x, y, None)).await
+}
+
+/// Sends a swipe/drag/long-press gesture from `(x1, y1)` to `(x2, y2)` over `duration_ms` on `serial`.
+#[desktop_command(trust = trusted)]
+#[tauri::command]
+#[specta::specta]
+pub async fn android_ui_swipe(serial: String, x1: i32, y1: i32, x2: i32, y2: i32, duration_ms: u32) -> IdeResult<()> {
+    blocking(move || ide_android::adb_ui_swipe(&serial, x1, y1, x2, y2, duration_ms, None)).await
+}
+
+/// Types text into the focused input field on `serial`.
+#[desktop_command(trust = trusted)]
+#[tauri::command]
+#[specta::specta]
+pub async fn android_ui_input_text(serial: String, text: String) -> IdeResult<()> {
+    blocking(move || ide_android::adb_ui_input_text(&serial, &text, None)).await
+}
+
 ide_command::desktop_domain!(
     android_adb_connect,
     android_adb_disconnect,
@@ -391,10 +437,14 @@ ide_command::desktop_domain!(
     android_mdns_services,
     android_process_map,
     android_remove_forward,
+    android_screen_mirror,
     android_screencap,
     android_screenrecord_start,
     android_screenrecord_stop,
+    android_ui_input_text,
     android_ui_snapshot,
+    android_ui_swipe,
+    android_ui_tap,
     ios_booted_simulators,
     ios_simulator_log
 );

@@ -110,7 +110,12 @@ pub fn adb_ui_tap(serial: &str, x: i32, y: i32, sdk_root: Option<&Path>) -> IdeR
     let mut cmd = Command::new(adb);
     cmd.args(["-s", serial, "shell", "input", "tap", &xs, &ys]);
     let out = process::run(cmd, INSPECT_TIMEOUT, None)?;
-    if out.success { Ok(()) } else { Err(IdeError::unavailable(format!("input tap failed: {}", out.stderr.trim()))) }
+    if out.success {
+        crate::notify_mirror_activity(serial);
+        Ok(())
+    } else {
+        Err(IdeError::unavailable(format!("input tap failed: {}", out.stderr.trim())))
+    }
 }
 
 /// Sends a swipe gesture from `(x1, y1)` to `(x2, y2)` over `duration_ms` on `serial`.
@@ -128,7 +133,12 @@ pub fn adb_ui_swipe(
     let mut cmd = Command::new(adb);
     cmd.args(["-s", serial, "shell", "input", "swipe", &a, &b, &c, &d, &ms]);
     let out = process::run(cmd, INSPECT_TIMEOUT, None)?;
-    if out.success { Ok(()) } else { Err(IdeError::unavailable(format!("input swipe failed: {}", out.stderr.trim()))) }
+    if out.success {
+        crate::notify_mirror_activity(serial);
+        Ok(())
+    } else {
+        Err(IdeError::unavailable(format!("input swipe failed: {}", out.stderr.trim())))
+    }
 }
 
 /// Types ASCII text into the focused input field on `serial` via `adb shell input text`.
@@ -152,7 +162,12 @@ pub fn adb_ui_input_text(serial: &str, text: &str, sdk_root: Option<&Path>) -> I
     let mut cmd = Command::new(adb);
     cmd.args(["-s", serial, "shell", "input", "text", &escaped]);
     let out = process::run(cmd, INSPECT_TIMEOUT, None)?;
-    if out.success { Ok(()) } else { Err(IdeError::unavailable(format!("input text failed: {}", out.stderr.trim()))) }
+    if out.success {
+        crate::notify_mirror_activity(serial);
+        Ok(())
+    } else {
+        Err(IdeError::unavailable(format!("input text failed: {}", out.stderr.trim())))
+    }
 }
 
 /// Parses `uiautomator dump` XML into a tree of [`AndroidUiNode`]s.

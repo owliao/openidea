@@ -27,9 +27,10 @@ import {
 import { editorService, notifications } from "@/workbench/contributions";
 import { promptInput } from "@/workbench/inputDialogs";
 import { confirm } from "@/workbench/messages";
+import { DeviceLivePreview } from "./DeviceLivePreview";
 import styles from "./DeviceManager.module.css";
 
-type TabKind = "devices" | "virtual";
+type TabKind = "devices" | "virtual" | "preview";
 
 function errorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -47,6 +48,7 @@ export function DeviceManagerView() {
   const [refreshing, setRefreshing] = useState(false);
 
   const [tab, setTab] = useState<TabKind>("devices");
+  const [previewSerial, setPreviewSerial] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [propsMap, setPropsMap] = useState<Record<string, AndroidDeviceProps>>({});
   const [darkState, setDarkState] = useState<Record<string, boolean>>({});
@@ -293,6 +295,15 @@ export function DeviceManagerView() {
           >
             <T>Virtual</T> ({avds.length})
           </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "preview"}
+            className={clsx(styles.tab, tab === "preview" && styles.tabActive)}
+            onClick={() => setTab("preview")}
+          >
+            <T>Preview</T>
+          </button>
         </div>
         <span className={styles.spacer} />
         <IconButton
@@ -320,314 +331,345 @@ export function DeviceManagerView() {
         <IconButton icon="refresh" title="Refresh devices" size="small" disabled={refreshing} onClick={handleRefresh} />
       </div>
 
-      <div className={styles.scroll}>
-        {tab === "devices" ? (
-          devices.length === 0 ? (
-            <EmptyState title={!loaded || refreshing ? "Looking for devices…" : "No connected Android devices"}>
+      {tab === "preview" ? (
+        <DeviceLivePreview
+          devices={devices}
+          serial={previewSerial ?? (selected?.kind === "device" ? selected.id : null)}
+          onSelectSerial={(next) => {
+            setPreviewSerial(next);
+            selectAndroidTarget(next);
+          }}
+          recording={Boolean(
+            recordingState[
+              previewSerial ??
+                (selected?.kind === "device" ? selected.id : (devices.find((d) => d.state === "device")?.serial ?? ""))
+            ],
+          )}
+          onToggleRecord={(s) => void handleToggleScreenRecord(s)}
+        />
+      ) : (
+        <div className={styles.scroll}>
+          {tab === "devices" ? (
+            devices.length === 0 ? (
+              <EmptyState title={!loaded || refreshing ? "Looking for devices…" : "No connected Android devices"}>
+                <span>
+                  <T>Connect a device over USB, pair over Wi-Fi, or start an AVD from the Virtual tab.</T>
+                </span>
+              </EmptyState>
+            ) : (
+              devices.map((d) => {
+                const online = d.state === "device";
+                const props = propsMap[d.serial];
+                const isActive = selected?.kind === "device" && selected.id === d.serial;
+                const dark = darkState[d.serial] ?? false;
+                const bounds = boundsState[d.serial] ?? false;
+                const metaParts = [d.serial];
+                if (props?.release) metaParts.push(`Android ${props.release}`);
+                if (props?.sdkInt) metaParts.push(`API ${props.sdkInt}`);
+                if (props?.abi) metaParts.push(props.abi);
+                return (
+                  <div key={d.serial} className={clsx(styles.card, isActive && styles.cardActive)}>
+                    <div className={styles.cardHeader}>
+                      <div className={styles.titleGroup}>
+                        <div className={styles.titleRow}>
+                          <span className={styles.name}>{deviceLabel(d)}</span>
+                          <span className={clsx(styles.badge, online ? styles.badgeOnline : styles.badgeWarn)}>
+                            {d.state}
+                          </span>
+                          {isActive && (
+                            <span className={styles.badge}>
+                              <T>Active</T>
+                            </span>
+                          )}
+                        </div>
+                        <span className={styles.meta}>{metaParts.join(" · ")}</span>
+                      </div>
+                      <div className={styles.actions}>
+                        {online && (
+                          <button
+                            type="button"
+                            className={styles.keyBtn}
+                            onClick={() => {
+                              setPreviewSerial(d.serial);
+                              selectAndroidTarget(d.serial);
+                              setTab("preview");
+                            }}
+                          >
+                            <T>Preview</T>
+                          </button>
+                        )}
+                        {online && !isActive && (
+                          <button type="button" className={styles.keyBtn} onClick={() => selectAndroidTarget(d.serial)}>
+                            <T>Select</T>
+                          </button>
+                        )}
+                        {online && isEmulatorSerial(d.serial) && (
+                          <IconButton
+                            icon="stop"
+                            title="Stop Emulator"
+                            size="small"
+                            disabled={busy !== null}
+                            onClick={() =>
+                              void runAction(`stop:${d.serial}`, async () => {
+                                await call(commands.androidEmulatorStop(d.serial));
+                                handleRefresh();
+                              })
+                            }
+                          />
+                        )}
+                        {isWirelessSerial(d.serial) && (
+                          <IconButton
+                            icon="trash"
+                            title="Disconnect Wi-Fi Device"
+                            size="small"
+                            disabled={busy !== null}
+                            onClick={() =>
+                              void runAction(`disc:${d.serial}`, async () => {
+                                await call(commands.androidAdbDisconnect(d.serial));
+                                handleRefresh();
+                              })
+                            }
+                          />
+                        )}
+                      </div>
+                    </div>
+
+                    {online && (
+                      <div className={styles.controls}>
+                        <IconButton
+                          icon="image"
+                          title="Take Screenshot"
+                          size="small"
+                          disabled={busy !== null}
+                          onClick={() => void handleScreenshot(d.serial)}
+                        />
+                        <button
+                          type="button"
+                          className={styles.keyBtn}
+                          disabled={busy !== null}
+                          onClick={() => void handleToggleScreenRecord(d.serial)}
+                        >
+                          {recordingState[d.serial] ? <T>Stop Rec</T> : <T>Record</T>}
+                        </button>
+                        <button
+                          type="button"
+                          className={styles.keyBtn}
+                          title="Cycle device font scale"
+                          disabled={busy !== null}
+                          onClick={() => handleCycleFontScale(d.serial)}
+                        >
+                          {fontScaleState[d.serial] ? `${fontScaleState[d.serial]}x` : "1.0x"}
+                        </button>
+                        {!isEmulatorSerial(d.serial) && !isWirelessSerial(d.serial) && (
+                          <button
+                            type="button"
+                            className={styles.keyBtn}
+                            title="Enable wireless ADB on port 5555"
+                            disabled={busy !== null}
+                            onClick={() => void handleTcpip(d.serial)}
+                          >
+                            TCP/IP
+                          </button>
+                        )}
+                        <IconButton
+                          icon={dark ? "sun" : "moon"}
+                          title={dark ? "Switch to Light Mode" : "Switch to Dark Mode"}
+                          size="small"
+                          pressed={dark}
+                          disabled={busy !== null}
+                          onClick={() => {
+                            const next = !dark;
+                            setDarkState((prev) => ({ ...prev, [d.serial]: next }));
+                            void handleQuickControl(d.serial, { kind: "darkMode", enabled: next });
+                          }}
+                        />
+                        <IconButton
+                          icon="layout"
+                          title="Toggle Layout Bounds"
+                          size="small"
+                          pressed={bounds}
+                          disabled={busy !== null}
+                          onClick={() => {
+                            const next = !bounds;
+                            setBoundsState((prev) => ({ ...prev, [d.serial]: next }));
+                            void handleQuickControl(d.serial, { kind: "layoutBounds", enabled: next });
+                          }}
+                        />
+                        <button
+                          type="button"
+                          className={styles.keyBtn}
+                          disabled={busy !== null}
+                          onClick={() => void handleQuickControl(d.serial, { kind: "keyEvent", keycode: 4 })}
+                        >
+                          <T>Back</T>
+                        </button>
+                        <button
+                          type="button"
+                          className={styles.keyBtn}
+                          disabled={busy !== null}
+                          onClick={() => void handleQuickControl(d.serial, { kind: "keyEvent", keycode: 3 })}
+                        >
+                          <T>Home</T>
+                        </button>
+                        <button
+                          type="button"
+                          className={styles.keyBtn}
+                          disabled={busy !== null}
+                          onClick={() => void handleQuickControl(d.serial, { kind: "keyEvent", keycode: 187 })}
+                        >
+                          <T>Recents</T>
+                        </button>
+                        <button
+                          type="button"
+                          className={styles.keyBtn}
+                          disabled={busy !== null}
+                          onClick={() => void handleQuickControl(d.serial, { kind: "keyEvent", keycode: 26 })}
+                        >
+                          <T>Power</T>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )
+          ) : avds.length === 0 ? (
+            <EmptyState title="No Android Virtual Devices">
               <span>
-                <T>Connect a device over USB, pair over Wi-Fi, or start an AVD from the Virtual tab.</T>
+                <T>Create an AVD using the + button above or Android Studio's Device Manager.</T>
               </span>
             </EmptyState>
           ) : (
-            devices.map((d) => {
-              const online = d.state === "device";
-              const props = propsMap[d.serial];
-              const isActive = selected?.kind === "device" && selected.id === d.serial;
-              const dark = darkState[d.serial] ?? false;
-              const bounds = boundsState[d.serial] ?? false;
-              const metaParts = [d.serial];
-              if (props?.release) metaParts.push(`Android ${props.release}`);
-              if (props?.sdkInt) metaParts.push(`API ${props.sdkInt}`);
-              if (props?.abi) metaParts.push(props.abi);
+            avds.map((avd) => {
+              const runningSerial = runningAvdSerial(avd.name);
+              const isActive = selected?.kind === "avd" && selected.id === avd.name;
+              const metaParts = [avd.apiLevel, avd.abi, avd.deviceName].filter(Boolean);
               return (
-                <div key={d.serial} className={clsx(styles.card, isActive && styles.cardActive)}>
+                <div key={avd.name} className={clsx(styles.card, isActive && styles.cardActive)}>
                   <div className={styles.cardHeader}>
                     <div className={styles.titleGroup}>
                       <div className={styles.titleRow}>
-                        <span className={styles.name}>{deviceLabel(d)}</span>
-                        <span className={clsx(styles.badge, online ? styles.badgeOnline : styles.badgeWarn)}>
-                          {d.state}
-                        </span>
-                        {isActive && (
-                          <span className={styles.badge}>
-                            <T>Active</T>
+                        <span className={styles.name}>{avd.displayName}</span>
+                        {runningSerial && (
+                          <span className={clsx(styles.badge, styles.badgeOnline)}>
+                            <T>Running</T>
                           </span>
                         )}
                       </div>
-                      <span className={styles.meta}>{metaParts.join(" · ")}</span>
+                      <span className={styles.meta}>{metaParts.join(" · ") || avd.name}</span>
                     </div>
                     <div className={styles.actions}>
-                      {online && !isActive && (
-                        <button type="button" className={styles.keyBtn} onClick={() => selectAndroidTarget(d.serial)}>
-                          <T>Select</T>
-                        </button>
-                      )}
-                      {online && isEmulatorSerial(d.serial) && (
+                      {runningSerial ? (
                         <IconButton
                           icon="stop"
                           title="Stop Emulator"
                           size="small"
                           disabled={busy !== null}
                           onClick={() =>
-                            void runAction(`stop:${d.serial}`, async () => {
-                              await call(commands.androidEmulatorStop(d.serial));
+                            void runAction(`stop:${avd.name}`, async () => {
+                              await call(commands.androidEmulatorStop(runningSerial));
                               handleRefresh();
                             })
                           }
                         />
-                      )}
-                      {isWirelessSerial(d.serial) && (
-                        <IconButton
-                          icon="trash"
-                          title="Disconnect Wi-Fi Device"
-                          size="small"
-                          disabled={busy !== null}
-                          onClick={() =>
-                            void runAction(`disc:${d.serial}`, async () => {
-                              await call(commands.androidAdbDisconnect(d.serial));
-                              handleRefresh();
-                            })
-                          }
-                        />
+                      ) : (
+                        <>
+                          <IconButton
+                            icon="play"
+                            title="Start Emulator"
+                            size="small"
+                            disabled={busy !== null}
+                            onClick={() =>
+                              void runAction(`start:${avd.name}`, async () => {
+                                await call(commands.androidAvdLaunch(avd.name, false));
+                                handleRefresh();
+                              })
+                            }
+                          />
+                          <IconButton
+                            icon="restart"
+                            title="Cold Boot Emulator"
+                            size="small"
+                            disabled={busy !== null}
+                            onClick={() =>
+                              void runAction(`cold:${avd.name}`, async () => {
+                                await call(commands.androidAvdLaunch(avd.name, true));
+                                handleRefresh();
+                              })
+                            }
+                          />
+                          <button
+                            type="button"
+                            className={styles.keyBtn}
+                            disabled={busy !== null}
+                            onClick={() =>
+                              void (async () => {
+                                const name = avd.displayName;
+                                const ok = await confirm({
+                                  title: "Wipe AVD Data",
+                                  message: tx`Wipe all user data and snapshots for "${name}"?`,
+                                  ok: "Wipe Data",
+                                });
+                                if (!ok) return;
+                                await runAction(`wipe:${avd.name}`, async () => {
+                                  await call(commands.androidAvdWipe(avd.name));
+                                  notifications().notify({
+                                    group: "android",
+                                    level: "info",
+                                    title: "AVD data wiped",
+                                    body: name,
+                                  });
+                                });
+                              })()
+                            }
+                          >
+                            <T>Wipe</T>
+                          </button>
+                          <IconButton
+                            icon="copy"
+                            title="Duplicate AVD"
+                            size="small"
+                            disabled={busy !== null}
+                            onClick={() => void handleCloneAvd(avd.name)}
+                          />
+                          <IconButton
+                            icon="edit"
+                            title="Edit config.ini"
+                            size="small"
+                            disabled={busy !== null}
+                            onClick={() => void handleEditAvdConfig(avd.name)}
+                          />
+                          <IconButton
+                            icon="trash"
+                            title="Delete AVD"
+                            size="small"
+                            disabled={busy !== null}
+                            onClick={() =>
+                              void (async () => {
+                                const name = avd.displayName;
+                                const ok = await confirm({
+                                  title: "Delete AVD",
+                                  message: tx`Delete virtual device "${name}" permanently?`,
+                                  ok: "Delete",
+                                });
+                                if (!ok) return;
+                                await runAction(`del:${avd.name}`, async () => {
+                                  await call(commands.androidAvdDelete(avd.name));
+                                  handleRefresh();
+                                });
+                              })()
+                            }
+                          />
+                        </>
                       )}
                     </div>
                   </div>
-
-                  {online && (
-                    <div className={styles.controls}>
-                      <IconButton
-                        icon="image"
-                        title="Take Screenshot"
-                        size="small"
-                        disabled={busy !== null}
-                        onClick={() => void handleScreenshot(d.serial)}
-                      />
-                      <button
-                        type="button"
-                        className={styles.keyBtn}
-                        disabled={busy !== null}
-                        onClick={() => void handleToggleScreenRecord(d.serial)}
-                      >
-                        {recordingState[d.serial] ? <T>Stop Rec</T> : <T>Record</T>}
-                      </button>
-                      <button
-                        type="button"
-                        className={styles.keyBtn}
-                        title="Cycle device font scale"
-                        disabled={busy !== null}
-                        onClick={() => handleCycleFontScale(d.serial)}
-                      >
-                        {fontScaleState[d.serial] ? `${fontScaleState[d.serial]}x` : "1.0x"}
-                      </button>
-                      {!isEmulatorSerial(d.serial) && !isWirelessSerial(d.serial) && (
-                        <button
-                          type="button"
-                          className={styles.keyBtn}
-                          title="Enable wireless ADB on port 5555"
-                          disabled={busy !== null}
-                          onClick={() => void handleTcpip(d.serial)}
-                        >
-                          TCP/IP
-                        </button>
-                      )}
-                      <IconButton
-                        icon={dark ? "sun" : "moon"}
-                        title={dark ? "Switch to Light Mode" : "Switch to Dark Mode"}
-                        size="small"
-                        pressed={dark}
-                        disabled={busy !== null}
-                        onClick={() => {
-                          const next = !dark;
-                          setDarkState((prev) => ({ ...prev, [d.serial]: next }));
-                          void handleQuickControl(d.serial, { kind: "darkMode", enabled: next });
-                        }}
-                      />
-                      <IconButton
-                        icon="layout"
-                        title="Toggle Layout Bounds"
-                        size="small"
-                        pressed={bounds}
-                        disabled={busy !== null}
-                        onClick={() => {
-                          const next = !bounds;
-                          setBoundsState((prev) => ({ ...prev, [d.serial]: next }));
-                          void handleQuickControl(d.serial, { kind: "layoutBounds", enabled: next });
-                        }}
-                      />
-                      <button
-                        type="button"
-                        className={styles.keyBtn}
-                        disabled={busy !== null}
-                        onClick={() => void handleQuickControl(d.serial, { kind: "keyEvent", keycode: 4 })}
-                      >
-                        <T>Back</T>
-                      </button>
-                      <button
-                        type="button"
-                        className={styles.keyBtn}
-                        disabled={busy !== null}
-                        onClick={() => void handleQuickControl(d.serial, { kind: "keyEvent", keycode: 3 })}
-                      >
-                        <T>Home</T>
-                      </button>
-                      <button
-                        type="button"
-                        className={styles.keyBtn}
-                        disabled={busy !== null}
-                        onClick={() => void handleQuickControl(d.serial, { kind: "keyEvent", keycode: 187 })}
-                      >
-                        <T>Recents</T>
-                      </button>
-                      <button
-                        type="button"
-                        className={styles.keyBtn}
-                        disabled={busy !== null}
-                        onClick={() => void handleQuickControl(d.serial, { kind: "keyEvent", keycode: 26 })}
-                      >
-                        <T>Power</T>
-                      </button>
-                    </div>
-                  )}
                 </div>
               );
             })
-          )
-        ) : avds.length === 0 ? (
-          <EmptyState title="No Android Virtual Devices">
-            <span>
-              <T>Create an AVD using the + button above or Android Studio's Device Manager.</T>
-            </span>
-          </EmptyState>
-        ) : (
-          avds.map((avd) => {
-            const runningSerial = runningAvdSerial(avd.name);
-            const isActive = selected?.kind === "avd" && selected.id === avd.name;
-            const metaParts = [avd.apiLevel, avd.abi, avd.deviceName].filter(Boolean);
-            return (
-              <div key={avd.name} className={clsx(styles.card, isActive && styles.cardActive)}>
-                <div className={styles.cardHeader}>
-                  <div className={styles.titleGroup}>
-                    <div className={styles.titleRow}>
-                      <span className={styles.name}>{avd.displayName}</span>
-                      {runningSerial && (
-                        <span className={clsx(styles.badge, styles.badgeOnline)}>
-                          <T>Running</T>
-                        </span>
-                      )}
-                    </div>
-                    <span className={styles.meta}>{metaParts.join(" · ") || avd.name}</span>
-                  </div>
-                  <div className={styles.actions}>
-                    {runningSerial ? (
-                      <IconButton
-                        icon="stop"
-                        title="Stop Emulator"
-                        size="small"
-                        disabled={busy !== null}
-                        onClick={() =>
-                          void runAction(`stop:${avd.name}`, async () => {
-                            await call(commands.androidEmulatorStop(runningSerial));
-                            handleRefresh();
-                          })
-                        }
-                      />
-                    ) : (
-                      <>
-                        <IconButton
-                          icon="play"
-                          title="Start Emulator"
-                          size="small"
-                          disabled={busy !== null}
-                          onClick={() =>
-                            void runAction(`start:${avd.name}`, async () => {
-                              await call(commands.androidAvdLaunch(avd.name, false));
-                              handleRefresh();
-                            })
-                          }
-                        />
-                        <IconButton
-                          icon="restart"
-                          title="Cold Boot Emulator"
-                          size="small"
-                          disabled={busy !== null}
-                          onClick={() =>
-                            void runAction(`cold:${avd.name}`, async () => {
-                              await call(commands.androidAvdLaunch(avd.name, true));
-                              handleRefresh();
-                            })
-                          }
-                        />
-                        <button
-                          type="button"
-                          className={styles.keyBtn}
-                          disabled={busy !== null}
-                          onClick={() =>
-                            void (async () => {
-                              const name = avd.displayName;
-                              const ok = await confirm({
-                                title: "Wipe AVD Data",
-                                message: tx`Wipe all user data and snapshots for "${name}"?`,
-                                ok: "Wipe Data",
-                              });
-                              if (!ok) return;
-                              await runAction(`wipe:${avd.name}`, async () => {
-                                await call(commands.androidAvdWipe(avd.name));
-                                notifications().notify({
-                                  group: "android",
-                                  level: "info",
-                                  title: "AVD data wiped",
-                                  body: name,
-                                });
-                              });
-                            })()
-                          }
-                        >
-                          <T>Wipe</T>
-                        </button>
-                        <IconButton
-                          icon="copy"
-                          title="Duplicate AVD"
-                          size="small"
-                          disabled={busy !== null}
-                          onClick={() => void handleCloneAvd(avd.name)}
-                        />
-                        <IconButton
-                          icon="edit"
-                          title="Edit config.ini"
-                          size="small"
-                          disabled={busy !== null}
-                          onClick={() => void handleEditAvdConfig(avd.name)}
-                        />
-                        <IconButton
-                          icon="trash"
-                          title="Delete AVD"
-                          size="small"
-                          disabled={busy !== null}
-                          onClick={() =>
-                            void (async () => {
-                              const name = avd.displayName;
-                              const ok = await confirm({
-                                title: "Delete AVD",
-                                message: tx`Delete virtual device "${name}" permanently?`,
-                                ok: "Delete",
-                              });
-                              if (!ok) return;
-                              await runAction(`del:${avd.name}`, async () => {
-                                await call(commands.androidAvdDelete(avd.name));
-                                handleRefresh();
-                              });
-                            })()
-                          }
-                        />
-                      </>
-                    )}
-                  </div>
-                </div>
-              </div>
-            );
-          })
-        )}
-      </div>
+          )}
+        </div>
+      )}
 
       <Dialog
         open={pairOpen}

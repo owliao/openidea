@@ -119,10 +119,14 @@ android_remove_forward                       trusted            desktop      bin
 android_resolve_resource                     always             project_host bindings async
 android_resources                            always             project_host bindings async
 android_run_lint                             trusted            project_host bindings async
+android_screen_mirror                        trusted            desktop      bindings async
 android_screencap                            trusted            desktop      bindings async
 android_screenrecord_start                   trusted            desktop      bindings async
 android_screenrecord_stop                    trusted            desktop      bindings async
+android_ui_input_text                        trusted            desktop      bindings async
 android_ui_snapshot                          trusted            desktop      bindings async
+android_ui_swipe                             trusted            desktop      bindings async
+android_ui_tap                               trusted            desktop      bindings async
 app_build_info                               always             desktop      bindings sync
 app_cancel_quit                              always             desktop      bindings sync
 app_check_update                             always             desktop      bindings async
