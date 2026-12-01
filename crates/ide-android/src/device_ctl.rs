@@ -2,7 +2,7 @@
 //! hardware key events). Every external invocation passes independent arguments — never a shell
 //! command string.
 
-use crate::{adb_executable, adb_in_sdk, process};
+use crate::{AndroidDevice, LogcatLevel, LogcatLine, adb_executable, adb_in_sdk, parse_devices, parse_line, process};
 use ide_core::process::prepare;
 use ide_core::{IdeError, IdeResult};
 use serde::{Deserialize, Serialize};
@@ -233,6 +233,110 @@ pub fn adb_dump_heap(serial: &str, process: &str, sdk_root: Option<&Path>) -> Id
     Ok(dest)
 }
 
+/// Lists connected Android devices using an optional explicit Android SDK root for `adb`.
+pub fn adb_devices(sdk_root: Option<&Path>) -> IdeResult<Vec<AndroidDevice>> {
+    let adb = resolve_adb(sdk_root)?;
+    let mut cmd = Command::new(adb);
+    cmd.args(["devices", "-l"]);
+    let out = process::run(cmd, ADB_QUICK, None)?;
+    if !out.success {
+        let message = out.stderr.trim();
+        return Err(IdeError::unavailable(if message.is_empty() {
+            "adb devices failed".to_owned()
+        } else {
+            format!("adb devices failed: {message}")
+        }));
+    }
+    Ok(parse_devices(&out.stdout))
+}
+
+/// Filter options for a bounded `adb logcat -d` snapshot.
+#[derive(Clone, Debug, Default)]
+pub struct LogcatSnapshotQuery<'a> {
+    pub limit: usize,
+    pub min_level: Option<LogcatLevel>,
+    pub tag: Option<&'a str>,
+    pub query: Option<&'a str>,
+}
+
+/// Parses a single-letter or named Android logcat priority (`V`, `D`, `I`, `W`, `E`, `F`).
+pub fn parse_logcat_min_level(raw: &str) -> IdeResult<LogcatLevel> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "v" | "verbose" => Ok(LogcatLevel::Verbose),
+        "d" | "debug" => Ok(LogcatLevel::Debug),
+        "i" | "info" => Ok(LogcatLevel::Info),
+        "w" | "warn" | "warning" => Ok(LogcatLevel::Warn),
+        "e" | "error" => Ok(LogcatLevel::Error),
+        "f" | "fatal" | "a" | "assert" => Ok(LogcatLevel::Fatal),
+        other => Err(IdeError::invalid(format!("Invalid logcat level `{other}`; expected one of V, D, I, W, E, F"))),
+    }
+}
+
+/// Filters parsed logcat lines according to `query` and returns at most the last `limit` matches.
+pub fn filter_logcat_lines(lines: Vec<LogcatLine>, query: &LogcatSnapshotQuery<'_>) -> Vec<LogcatLine> {
+    let limit = query.limit.clamp(1, 500);
+    let tag_filter = query.tag.map(|t| t.trim().to_ascii_lowercase()).filter(|t| !t.is_empty());
+    let text_filter = query.query.map(|q| q.trim().to_ascii_lowercase()).filter(|q| !q.is_empty());
+
+    let mut matched: Vec<LogcatLine> = lines
+        .into_iter()
+        .filter(|line| {
+            if let Some(min) = query.min_level {
+                if line.level == LogcatLevel::Unknown || line.level < min {
+                    return false;
+                }
+            }
+            if let Some(ref tag) = tag_filter
+                && !line.tag.to_ascii_lowercase().contains(tag)
+            {
+                return false;
+            }
+            if let Some(ref text) = text_filter {
+                let in_tag = line.tag.to_ascii_lowercase().contains(text);
+                let in_msg = line.message.to_ascii_lowercase().contains(text);
+                let in_pid = line.pid.to_string() == *text;
+                if !in_tag && !in_msg && !in_pid {
+                    return false;
+                }
+            }
+            true
+        })
+        .collect();
+    if matched.len() > limit {
+        matched.drain(0..matched.len() - limit);
+    }
+    matched
+}
+
+/// Captures a bounded non-streaming logcat snapshot (`adb -s <serial> logcat -d -v threadtime`).
+pub fn adb_logcat_snapshot(
+    serial: &str,
+    query: &LogcatSnapshotQuery<'_>,
+    sdk_root: Option<&Path>,
+) -> IdeResult<Vec<LogcatLine>> {
+    let adb = resolve_adb(sdk_root)?;
+    let limit = query.limit.clamp(1, 500);
+    let has_filter = query.min_level.is_some()
+        || query.tag.is_some_and(|t| !t.trim().is_empty())
+        || query.query.is_some_and(|q| !q.trim().is_empty());
+    let fetch = if has_filter { (limit * 6).clamp(300, 3000) } else { limit };
+    let fetch_str = fetch.to_string();
+
+    let mut cmd = Command::new(adb);
+    cmd.args(["-s", serial, "logcat", "-d", "-v", "threadtime", "-t", &fetch_str]);
+    let out = process::run(cmd, ADB_QUICK, None)?;
+    if !out.success {
+        let msg = out.stderr.trim();
+        return Err(IdeError::unavailable(if msg.is_empty() {
+            format!("adb logcat snapshot failed for {serial}")
+        } else {
+            format!("adb logcat snapshot failed: {msg}")
+        }));
+    }
+    let parsed: Vec<LogcatLine> = out.stdout.lines().filter(|l| !l.trim().is_empty()).map(parse_line).collect();
+    Ok(filter_logcat_lines(parsed, query))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -244,5 +348,32 @@ mod tests {
         assert!(validate_host_port("no-port").is_err());
         assert!(validate_host_port("192.168.1.5:5555 && rm -rf /").is_err());
         assert!(adb_pair("192.168.1.5:37123", "abc123", None).is_err());
+    }
+
+    #[test]
+    fn filters_logcat_snapshot_by_level_tag_and_query() {
+        let raw = [
+            "--------- beginning of main",
+            "04-12 10:00:00.001  1000  1001 D MyApp   : starting up",
+            "04-12 10:00:00.002  1000  1001 I MyApp   : loaded user",
+            "04-12 10:00:00.003  1000  1002 W Other   : slow network",
+            "04-12 10:00:00.004  1000  1001 E MyApp   : crash on login",
+        ];
+        let parsed: Vec<LogcatLine> = raw.into_iter().map(parse_line).collect();
+        let filtered = filter_logcat_lines(
+            parsed,
+            &LogcatSnapshotQuery {
+                limit: 10,
+                min_level: Some(LogcatLevel::Warn),
+                tag: Some("myapp"),
+                query: Some("login"),
+            },
+        );
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].level, LogcatLevel::Error);
+        assert_eq!(filtered[0].tag, "MyApp");
+        assert!(filtered[0].message.contains("crash on login"));
+        assert_eq!(parse_logcat_min_level("warn").unwrap(), LogcatLevel::Warn);
+        assert!(parse_logcat_min_level("nope").is_err());
     }
 }

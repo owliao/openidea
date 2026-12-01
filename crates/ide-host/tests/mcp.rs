@@ -2291,3 +2291,69 @@ async fn debugger_breakpoints_update_by_id_and_clear_by_file() {
     let removed = h.json("xdebug_remove_breakpoint", json!({"owner": "agent"})).await;
     assert_eq!(removed["count"], 2);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn android_mcp_tools_require_trust_confirm_actions_and_read_lint_report() {
+    let h = Harness::new();
+    let expected = [
+        "android_list_devices",
+        "android_capture_screen",
+        "android_dump_ui_tree",
+        "android_ui_action",
+        "android_query_logcat",
+        "android_run_lint",
+    ];
+    // Hidden in Restricted Mode until the user trusts the project.
+    let untrusted = Registry::new(h.host.clone()).tools(&h.root).unwrap();
+    for name in expected {
+        assert!(untrusted.iter().all(|t| t.name != name), "{name} should be hidden when untrusted");
+    }
+
+    h.trust().await;
+    let trusted = Registry::new(h.host.clone()).tools(&h.root).unwrap();
+    for name in expected {
+        assert!(
+            trusted.iter().any(|t| t.name == name && !t.read_only),
+            "{name} should be listed as a write tool once trusted"
+        );
+    }
+
+    // Write a synthetic Android Lint XML report and read it with runGradle=false.
+    let report_dir = h.root.join("app/build/reports");
+    std::fs::create_dir_all(&report_dir).unwrap();
+    std::fs::write(
+        report_dir.join("lint-results-debug.xml"),
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<issues format="6" by="lint 8.9.1">
+  <issue id="HardcodedText" severity="Warning" message="Hardcoded string" category="Internationalization" summary="Hardcoded text">
+    <location file="app/src/main/res/layout/activity_main.xml" line="8" column="9"/>
+  </issue>
+</issues>"#,
+    )
+    .unwrap();
+
+    let report = h.json("android_run_lint", json!({"module": ":app", "variant": "debug", "runGradle": false})).await;
+    assert_eq!(report["task"], ":app:lintDebug");
+    assert_eq!(report["total"], 1);
+    assert_eq!(report["truncated"], false);
+    assert_eq!(report["issues"][0]["id"], "HardcodedText");
+
+    // Mutating UI actions and Gradle lint execution must ask the user for confirmation.
+    h.host.mcp_requests.set_ready("main", true);
+    let denied_ui = h.error("android_ui_action", json!({"action": "tap", "x": 100, "y": 200}));
+    let deny_ui = async {
+        let id = h.request().await;
+        h.host.mcp_requests.answer("main", id, false, None).unwrap();
+    };
+    let (ui_err, ()) = tokio::join!(denied_ui, deny_ui);
+    assert!(ui_err.contains("denied by the user"), "{ui_err}");
+
+    h.events.lock().unwrap().clear();
+    let denied_lint = h.error("android_run_lint", json!({"module": ":app", "variant": "debug", "runGradle": true}));
+    let deny_lint = async {
+        let id = h.request().await;
+        h.host.mcp_requests.answer("main", id, false, None).unwrap();
+    };
+    let (lint_err, ()) = tokio::join!(denied_lint, deny_lint);
+    assert!(lint_err.contains("denied by the user"), "{lint_err}");
+}

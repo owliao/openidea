@@ -247,7 +247,7 @@ pub fn parse_bounds(raw: &str) -> [i32; 4] {
     if nums.len() == 4 { [nums[0], nums[1], nums[2], nums[3]] } else { [0, 0, 0, 0] }
 }
 
-fn png_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+pub fn png_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     if bytes.len() < 24 || !bytes.starts_with(PNG_MAGIC) {
         return None;
     }
@@ -256,7 +256,7 @@ fn png_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     Some((w, h))
 }
 
-fn encode_base64(input: &[u8]) -> String {
+pub fn encode_base64(input: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
     for chunk in input.chunks(3) {

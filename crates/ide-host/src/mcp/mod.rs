@@ -1,4 +1,5 @@
 //! Built-in IDE tools. Transport and discovery live in `ide-mcp`.
+mod android;
 mod background;
 mod check;
 mod debug;
@@ -53,6 +54,7 @@ fn tools() -> Vec<tool::Tool> {
     tools.extend(run::tools());
     tools.extend(vcs::tools());
     tools.extend(http::tools());
+    tools.extend(android::tools());
     tools
 }
 
