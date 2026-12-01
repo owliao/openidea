@@ -263,15 +263,23 @@ export const commands = {
 	androidAvdLaunch: (name: string, coldBoot: boolean) => typedError<null, IdeError>(__TAURI_INVOKE("android_avd_launch", { name, coldBoot })),
 	/**  Configured Android Virtual Devices (`~/.android/avd/*.ini`). */
 	androidAvds: () => typedError<AndroidAvd[], IdeError>(__TAURI_INVOKE("android_avds")),
+	/**  Lists debuggable (JDWP-capable) processes currently running on `serial`. */
+	androidDebuggableProcesses: (serial: string) => typedError<AndroidDebugProcess[], IdeError>(__TAURI_INVOKE("android_debuggable_processes", { serial })),
 	/**  Devices `adb` knows about, online ones first. */
 	androidDevices: () => typedError<AndroidDevice[], IdeError>(__TAURI_INVOKE("android_devices")),
 	/**  Stops a running Android emulator via `adb emu kill`. */
 	androidEmulatorStop: (serial: string) => typedError<null, IdeError>(__TAURI_INVOKE("android_emulator_stop", { serial })),
+	/**  Forwards a local TCP port to `jdwp:<pid>` on `serial` and returns the allocated port. */
+	androidForwardJdwp: (serial: string, pid: number) => typedError<number, IdeError>(__TAURI_INVOKE("android_forward_jdwp", { serial, pid })),
 	/**
 	 *  Follows `serial`'s log until the request is cancelled, in batches of lines.
 	 *  `clear` empties the device's buffers first.
 	 */
 	androidLogcat: (request: RequestId, serial: string, clear: boolean, onLines: Channel<LogcatLine[]>) => typedError<null, IdeError>(__TAURI_INVOKE("android_logcat", { request, serial, clear, onLines })),
+	/**  Lists running processes on `serial` as `PID -> process/package name` (for Logcat `package:` filters). */
+	androidProcessMap: (serial: string) => typedError<{ [key in number]: string }, IdeError>(__TAURI_INVOKE("android_process_map", { serial })),
+	/**  Removes a previously created local TCP forward (`adb forward --remove tcp:<port>`). */
+	androidRemoveForward: (serial: string, port: number) => typedError<null, IdeError>(__TAURI_INVOKE("android_remove_forward", { serial, port })),
 	appBuildInfo: () => __TAURI_INVOKE<BuildInfo>("app_build_info"),
 	/**  A window vetoed the quit (user cancelled its unsaved-changes prompt). */
 	appCancelQuit: () => __TAURI_INVOKE<void>("app_cancel_quit"),
@@ -4319,6 +4327,13 @@ export type AndroidAvd = {
 	abi: string | null,
 	/**  Hardware profile (`pixel_9`, …). */
 	deviceName: string | null,
+};
+
+/**  A debuggable (JDWP-capable) Android process currently running on a device. */
+export type AndroidDebugProcess = {
+	pid: number,
+	/**  Package or process name from `ps` (falls back to `pid <n>` if unnamed). */
+	name: string,
 };
 
 /**  One entry of `adb devices -l`. */

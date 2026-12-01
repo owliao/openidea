@@ -43,6 +43,7 @@ import {
 import { runWithExecutor } from "./executors";
 import { notifyCwdError, withExpandedCwd } from "./cwdMacros";
 import { debugWithAgent, jdwpLaunch } from "./javaDebug";
+import { debugAndroidApp } from "./androidDebug";
 import { debugXcodeApp } from "./xcodeDebug";
 import { attachesToChild, debugAttachingToChild } from "./pluginAttach";
 import { RunDialogsOverlay } from "./dialogs";
@@ -221,6 +222,11 @@ async function debugLaunch(config: RunConfig, chain: readonly string[], show?: b
   // A plugin configuration whose debugger attaches to a process the run starts.
   if (attachesToChild(config) && getAction("debug.attach")) {
     await debugAttachingToChild(config, { show, prepared: true });
+    return;
+  }
+  // An Android app: builds, installs, launches with `am start -D`, forwards JDWP and attaches.
+  if (config.kind === "android" && getAction("debug.attach")) {
+    await debugAndroidApp(config, show);
     return;
   }
   // An Xcode scheme: the app is launched suspended on the simulator and lldb-dap attaches to it.

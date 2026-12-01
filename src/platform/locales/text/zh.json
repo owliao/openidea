@@ -11642,5 +11642,11 @@
   "Deep link URL": "深层链接 URL",
   "Install flags": "安装参数",
   "Clear app data before launch": "启动前清除应用数据",
-  ":app": ":app"
+  ":app": ":app",
+  "Attach Debugger to Android Process": "附加调试器到 Android 进程",
+  "Select Android Device": "选择 Android 设备",
+  "Select Android Process to Debug": "选择要调试的 Android 进程",
+  "No online Android devices found": "未找到在线的 Android 设备",
+  "No debuggable Android processes found on {serial}": "在 {serial} 上未找到可调试的 Android 进程",
+  "Could not attach debugger to Android process": "无法附加调试器到 Android 进程"
 }

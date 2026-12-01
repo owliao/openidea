@@ -4912,5 +4912,11 @@
   "Deep link URL": "Deep link URL",
   "Install flags": "Install flags",
   "Clear app data before launch": "Clear app data before launch",
-  ":app": ":app"
+  ":app": ":app",
+  "Attach Debugger to Android Process": "Attach Debugger to Android Process",
+  "Select Android Device": "Select Android Device",
+  "Select Android Process to Debug": "Select Android Process to Debug",
+  "No online Android devices found": "No online Android devices found",
+  "No debuggable Android processes found on {serial}": "No debuggable Android processes found on {serial}",
+  "Could not attach debugger to Android process": "Could not attach debugger to Android process"
 }

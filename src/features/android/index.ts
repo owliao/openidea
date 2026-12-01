@@ -9,6 +9,7 @@ import { useProject } from "@/platform/project";
 import { lazyComponent } from "@/ui";
 import { registerToolWindow } from "@/workbench/contributions";
 import { androidModulesOf, resetAndroidVariants, syncAndroidVariantsProject } from "@/workbench/androidVariants";
+import { attachDebuggerToAndroidProcess } from "./attachDebugger";
 
 const ANDROID_WHEN = "projectOpen && android.project";
 
@@ -53,6 +54,14 @@ export function activate(): () => void {
       icon: "revert",
       when: ANDROID_WHEN,
       run: () => resetAndroidVariants(),
+    },
+    {
+      id: "android.attachDebugger",
+      title: "Attach Debugger to Android Process",
+      category: "Android",
+      icon: "debug",
+      when: "projectOpen",
+      run: () => void attachDebuggerToAndroidProcess(),
     },
   ]);
 
