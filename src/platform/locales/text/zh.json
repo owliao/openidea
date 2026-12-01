@@ -11625,5 +11625,22 @@
   "Open Logcat": "打开 Logcat",
   "Android devices unavailable": "无法获取 Android 设备",
   "No devices or AVDs found": "未发现已连接设备或 AVD",
-  "Could not stop {label}": "无法停止 {label}"
+  "Could not stop {label}": "无法停止 {label}",
+  "Android App": "Android 应用",
+  "Build an Android Gradle module, install its APK and launch it on a connected device or AVD": "构建 Android Gradle 模块、安装 APK 并在已连接设备或 AVD 上启动",
+  "Gradle module": "Gradle 模块",
+  "Build variant": "构建变体",
+  "Follows Build Variants tool window": "跟随“构建变体”工具窗口",
+  "Target device": "目标设备",
+  "Follows toolbar device chooser": "跟随工具栏设备选择器",
+  "A device serial or avd:<name> pins this configuration to it": "填写设备序列号或 avd:<名称> 可将此配置固定到指定设备",
+  "Default Activity": "默认 Activity",
+  "Specified Activity": "指定 Activity",
+  "URL (Deep Link)": "URL（深层链接）",
+  "Nothing": "仅安装不启动",
+  "Activity": "Activity",
+  "Deep link URL": "深层链接 URL",
+  "Install flags": "安装参数",
+  "Clear app data before launch": "启动前清除应用数据",
+  ":app": ":app"
 }

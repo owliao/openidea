@@ -108,6 +108,7 @@ struct Entry {
     #[cfg(windows)]
     job: Option<ide_core::process::Job>,
     stop: Option<StopCommand>,
+    cancel: Option<ide_core::CancellationToken>,
     output: Mutex<RunOutputState>,
     sink: Mutex<SharedSink>,
     exited: AtomicBool,
@@ -549,6 +550,7 @@ impl ProcessManager {
             #[cfg(windows)]
             job,
             stop,
+            cancel: None,
             output: Mutex::new(RunOutputState::new(on_output)),
             sink: Mutex::new(sink),
             exited: AtomicBool::new(false),
@@ -702,6 +704,7 @@ impl ProcessManager {
             #[cfg(windows)]
             job: child.process_id().and_then(ide_core::process::Job::for_pid),
             stop,
+            cancel: None,
             output: Mutex::new(RunOutputState::new(on_output)),
             sink: Mutex::new(sink),
             exited: AtomicBool::new(false),
@@ -811,6 +814,60 @@ impl ProcessManager {
     }
 
     /// Graceful stop (SIGINT, then SIGKILL after a timeout), whole process group.
+    /// Starts an in-process multi-step launch task (such as Android build → install → launch)
+    /// managed under the same `RunId`, output buffer, Stop button and `RunExited` lifecycle.
+    pub fn start_task<F>(
+        &self,
+        root: &Path,
+        config: &RunConfig,
+        sink: SharedSink,
+        on_output: Box<dyn Fn(OutputChunk) + Send + Sync>,
+        task: F,
+    ) -> IdeResult<RunInfo>
+    where
+        F: FnOnce(ide_core::CancellationToken, Arc<dyn Fn(OutputChunk) + Send + Sync>) -> i32 + Send + 'static,
+    {
+        let id = RunId::next();
+        let cancel = ide_core::CancellationToken::new();
+        let on_output: OutputFn = Arc::from(on_output);
+        let entry = Arc::new(Entry {
+            project_root: root.to_path_buf(),
+            id,
+            test_reports: None,
+            config: config.clone(),
+            config_id: config.id.clone(),
+            name: config.name.clone(),
+            pid: Mutex::new(None),
+            stdin: Mutex::new(None),
+            pty: None,
+            #[cfg(windows)]
+            job: None,
+            stop: None,
+            cancel: Some(cancel.clone()),
+            output: Mutex::new(RunOutputState::new(on_output)),
+            sink: Mutex::new(sink),
+            exited: AtomicBool::new(false),
+            code: Mutex::new(None),
+            stopping: AtomicBool::new(false),
+        });
+        self.register(entry.clone());
+        let info = entry.info();
+        std::thread::Builder::new()
+            .name(format!("openidea-run-task-{}", id.0))
+            .spawn(move || {
+                let emit_entry = entry.clone();
+                let emit: Arc<dyn Fn(OutputChunk) + Send + Sync> = Arc::new(move |chunk| emit_entry.emit_output(chunk));
+                let exit_code = task(cancel, emit);
+                *entry.code.lock() = Some(exit_code);
+                entry.exited.store(true, Ordering::Release);
+                tracing::debug!(id = %entry.id, code = exit_code, "run task exited");
+                let target_sink = entry.sink.lock().clone();
+                target_sink.emit(IdeEvent::RunExited { run: entry.id, code: Some(exit_code) });
+            })
+            .map_err(|e| IdeError::internal(format!("failed to start run task: {e}")))?;
+        Ok(info)
+    }
+
     pub fn stop(&self, id: RunId) -> IdeResult<()> {
         self.stop_with_grace(id, STOP_GRACE)
     }
@@ -821,6 +878,10 @@ impl ProcessManager {
     pub fn stop_with_grace(&self, id: RunId, grace: Duration) -> IdeResult<()> {
         let entry = self.entry(id)?;
         let already_stopping = entry.stopping.swap(true, Ordering::AcqRel);
+        if let Some(cancel) = &entry.cancel {
+            cancel.cancel();
+            return Ok(());
+        }
         let Some(pid) = *entry.pid.lock() else { return Ok(()) };
         // A run that ended by itself can leave members of its group behind: a Stop must
         // still be able to reach them.

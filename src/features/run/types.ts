@@ -23,6 +23,7 @@ import { tx } from "@/platform/i18n";
 import { useProject } from "@/platform/project";
 
 import { flutterType } from "./flutterType";
+import { androidType } from "./androidType";
 import { xcodeType } from "./xcodeType";
 import { tomcatType } from "./tomcat";
 import { goBuildType, goTestType } from "./goTypes";
@@ -620,6 +621,7 @@ export const BUILTIN_TYPES: readonly RunConfigTypeContribution[] = [
   maven,
   godot,
   flutterType,
+  androidType,
   xcodeType,
   unreal,
   pythonType,

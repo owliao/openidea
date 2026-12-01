@@ -1,5 +1,6 @@
 //! Run configurations and process management.
 
+pub mod android;
 mod config;
 mod detect;
 pub mod dotnet;

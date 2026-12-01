@@ -8,12 +8,14 @@
 //! Every function blocks; callers run them off the UI / command threads.
 
 mod avd;
+mod deploy;
 mod ios;
 mod model;
 mod process;
 mod sdk;
 
 pub use avd::*;
+pub use deploy::*;
 pub use ios::{BootedSimulator, booted_simulators, parse_ndjson, parse_simulators, simulator_log};
 pub use model::*;
 pub use sdk::*;

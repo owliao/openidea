@@ -4895,5 +4895,22 @@
   "Open Logcat": "Open Logcat",
   "Android devices unavailable": "Android devices unavailable",
   "No devices or AVDs found": "No devices or AVDs found",
-  "Could not stop {label}": "Could not stop {label}"
+  "Could not stop {label}": "Could not stop {label}",
+  "Android App": "Android App",
+  "Build an Android Gradle module, install its APK and launch it on a connected device or AVD": "Build an Android Gradle module, install its APK and launch it on a connected device or AVD",
+  "Gradle module": "Gradle module",
+  "Build variant": "Build variant",
+  "Follows Build Variants tool window": "Follows Build Variants tool window",
+  "Target device": "Target device",
+  "Follows toolbar device chooser": "Follows toolbar device chooser",
+  "A device serial or avd:<name> pins this configuration to it": "A device serial or avd:<name> pins this configuration to it",
+  "Default Activity": "Default Activity",
+  "Specified Activity": "Specified Activity",
+  "URL (Deep Link)": "URL (Deep Link)",
+  "Nothing": "Nothing",
+  "Activity": "Activity",
+  "Deep link URL": "Deep link URL",
+  "Install flags": "Install flags",
+  "Clear app data before launch": "Clear app data before launch",
+  ":app": ":app"
 }

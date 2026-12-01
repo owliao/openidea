@@ -551,6 +551,33 @@ async fn start_inner(
     let xcode_container = matches!(config.kind.as_str(), "xcode" | "xcode-test")
         .then(|| xcode_container(&config).map(|c| run_dir.join(c)))
         .flatten();
+    if config.kind == "android" {
+        let build_dir = run_dir.clone();
+        let project_root = project.root.clone();
+        let sdk_root = ide_sdk::apply::setting_path(root, &settings.languages.android.sdk)
+            .or_else(|| ide_android::resolve_sdk(None, Some(&project_root)).map(|info| PathBuf::from(info.root)));
+        let gradle_cmd = ide_sdk::apply::gradle_command(root, &build_dir, &settings);
+        let gradle_cmd_str = gradle_cmd.to_string_lossy().into_owned();
+        let gradle_env = ide_sdk::apply::gradle_build_env(root, &build_dir, &gradle_cmd_str, &settings, None);
+        let run_config = config.clone();
+        return host.processes.start_task(
+            &project.root,
+            &config,
+            sink,
+            Box::new(move |c| on_output(c)),
+            move |cancel, emit| {
+                ide_run::android::execute_launch(
+                    &build_dir,
+                    &run_config,
+                    sdk_root.as_deref(),
+                    &gradle_cmd,
+                    &gradle_env,
+                    &cancel,
+                    &|chunk| emit(chunk),
+                )
+            },
+        );
+    }
     if config.kind == "xcode" {
         let (dir, cache) = (run_dir.clone(), project.cache_dir.clone());
         config = host

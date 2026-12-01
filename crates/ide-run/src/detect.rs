@@ -3,6 +3,7 @@
 //!
 //! Detection never fails: unreadable or malformed files simply contribute nothing.
 
+mod android;
 pub(crate) mod cmake;
 mod dotnet;
 mod swiftpm;
@@ -35,6 +36,7 @@ pub(crate) fn detect_with_profiles(
     detect_projects(root, &["deno.json", "deno.jsonc"], detect_deno, &mut out);
     detect_projects(root, &["Cargo.toml"], detect_cargo, &mut out);
     detect_gradle(root, &mut out);
+    android::detect(root, &mut out);
     detect_maven(root, excluded_poms, &mut out);
     detect_go(root, &mut out);
     detect_projects_matching(

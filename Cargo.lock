@@ -4841,6 +4841,7 @@ dependencies = [
  "blake3",
  "dunce",
  "encoding_rs",
+ "ide-android",
  "ide-build",
  "ide-core",
  "ide-language",
