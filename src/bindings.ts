@@ -265,10 +265,16 @@ export const commands = {
 	androidAdbDisconnect: (hostPort: string) => typedError<string, IdeError>(__TAURI_INVOKE("android_adb_disconnect", { hostPort })),
 	/**  Pairs with an Android 11+ device over Wi-Fi (`adb pair <host:port> <code>`). */
 	androidAdbPair: (hostPort: string, code: string) => typedError<string, IdeError>(__TAURI_INVOKE("android_adb_pair", { hostPort, code })),
+	/**  Switches a USB-connected Android device to TCP/IP mode (`adb -s <serial> tcpip <port>`). */
+	androidAdbTcpip: (serial: string, port: number) => typedError<string, IdeError>(__TAURI_INVOKE("android_adb_tcpip", { serial, port })),
 	/**  Compares two `.apk` or `.aab` archives entry-by-entry. */
 	androidApkDiff: (oldPath: string, newPath: string) => typedError<ApkDiff, IdeError>(__TAURI_INVOKE("android_apk_diff", { oldPath, newPath })),
 	/**  Inspects an `.apk` or `.aab` archive on disk (ZIP size breakdown, DEX stats, AXML Manifest). */
 	androidApkInspect: (path: string) => typedError<ApkAnalysis, IdeError>(__TAURI_INVOKE("android_apk_inspect", { path })),
+	/**  Clones an existing AVD to a new AVD name. */
+	androidAvdClone: (sourceName: string, newName: string) => typedError<AndroidAvd, IdeError>(__TAURI_INVOKE("android_avd_clone", { sourceName, newName })),
+	/**  Returns the `config.ini` path for AVD `name` so it can be opened directly in the editor. */
+	androidAvdConfigPath: (name: string) => typedError<IpcPath, IdeError>(__TAURI_INVOKE("android_avd_config_path", { name })),
 	/**  Creates a new Android Virtual Device via `avdmanager create avd`. */
 	androidAvdCreate: (name: string, systemImage: string, device: string | null) => typedError<null, IdeError>(__TAURI_INVOKE("android_avd_create", { name, systemImage, device })),
 	/**  Deletes an AVD (`<name>.ini` and `<name>.avd/`). */
@@ -293,6 +299,8 @@ export const commands = {
 	androidDeviceFsPull: (serial: string, remotePath: string, localPath: string | null, runAsPkg: string | null) => typedError<IpcPath, IdeError>(__TAURI_INVOKE("android_device_fs_pull", { serial, remotePath, localPath, runAsPkg })),
 	/**  Pushes a local file to `remote_path` on an Android device. */
 	androidDeviceFsPush: (serial: string, localPath: string, remotePath: string, runAsPkg: string | null) => typedError<null, IdeError>(__TAURI_INVOKE("android_device_fs_push", { serial, localPath, remotePath, runAsPkg })),
+	/**  Renames or moves a file or directory on `serial` (`mv`). */
+	androidDeviceFsRename: (serial: string, oldPath: string, newPath: string, runAsPackage: string | null) => typedError<null, IdeError>(__TAURI_INVOKE("android_device_fs_rename", { serial, oldPath, newPath, runAsPackage })),
 	/**  Reads runtime properties (Android release, API level, ABI, AVD name) of a connected device. */
 	androidDeviceProps: (serial: string) => typedError<AndroidDeviceProps, IdeError>(__TAURI_INVOKE("android_device_props", { serial })),
 	/**  Runs a quick device control command (dark mode, layout bounds, keyevent) on `serial`. */
@@ -312,6 +320,8 @@ export const commands = {
 	 *  `clear` empties the device's buffers first.
 	 */
 	androidLogcat: (request: RequestId, serial: string, clear: boolean, onLines: Channel<LogcatLine[]>) => typedError<null, IdeError>(__TAURI_INVOKE("android_logcat", { request, serial, clear, onLines })),
+	/**  Lists discovered ADB wireless mDNS services (`adb mdns services`). */
+	androidMdnsServices: () => typedError<AndroidMdnsService[], IdeError>(__TAURI_INVOKE("android_mdns_services")),
 	/**  Lists running processes on `serial` as `PID -> process/package name` (for Logcat `package:` filters). */
 	androidProcessMap: (serial: string) => typedError<{ [key in number]: string }, IdeError>(__TAURI_INVOKE("android_process_map", { serial })),
 	/**  Removes a previously created local TCP forward (`adb forward --remove tcp:<port>`). */
@@ -324,6 +334,10 @@ export const commands = {
 	androidRunLint: (module: string, variant: string) => typedError<AndroidLintIssue[], IdeError>(__TAURI_INVOKE("android_run_lint", { module, variant })),
 	/**  Captures a PNG screenshot from `serial` and returns the saved file path. */
 	androidScreencap: (serial: string) => typedError<IpcPath, IdeError>(__TAURI_INVOKE("android_screencap", { serial })),
+	/**  Starts recording `serial`'s screen to a temporary device `.mp4`. */
+	androidScreenrecordStart: (serial: string) => typedError<string, IdeError>(__TAURI_INVOKE("android_screenrecord_start", { serial })),
+	/**  Stops an active screen recording on `serial` and returns the pulled local `.mp4` path. */
+	androidScreenrecordStop: (serial: string) => typedError<IpcPath, IdeError>(__TAURI_INVOKE("android_screenrecord_stop", { serial })),
 	/**  Captures a combined screenshot + `uiautomator` UI hierarchy snapshot for Layout Inspector. */
 	androidUiSnapshot: (serial: string) => typedError<AndroidUiSnapshot, IdeError>(__TAURI_INVOKE("android_ui_snapshot", { serial })),
 	appBuildInfo: () => __TAURI_INVOKE<BuildInfo>("app_build_info"),
@@ -4418,6 +4432,13 @@ export type AndroidLintIssue = {
 	col: number,
 };
 
+/**  One discovered ADB wireless mDNS service (`adb mdns services`). */
+export type AndroidMdnsService = {
+	name: string,
+	serviceType: string,
+	address: string,
+};
+
 /**
  *  Android Gradle Plugin metadata of a Gradle module (from Gradle sync, or inferred statically
  *  from its build script before the first sync).
@@ -4460,7 +4481,7 @@ export type AndroidModuleInfo_Serialize = {
 export type AndroidModuleKind = "application" | "library" | "dynamicFeature" | "test";
 
 /**  A quick control action executed on a connected Android device via `adb shell`. */
-export type AndroidQuickControl = { kind: "darkMode"; enabled: boolean } | { kind: "layoutBounds"; enabled: boolean } | { kind: "keyEvent"; keycode: number };
+export type AndroidQuickControl = { kind: "darkMode"; enabled: boolean } | { kind: "layoutBounds"; enabled: boolean } | { kind: "keyEvent"; keycode: number } | { kind: "fontScale"; scale: string };
 
 /**  A single Android resource declaration located inside a project's `res/` directory. */
 export type AndroidResourceEntry = {

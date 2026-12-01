@@ -84,8 +84,11 @@ analysis_locate_duplicates                   always             project_host bin
 android_adb_connect                          trusted            desktop      bindings async
 android_adb_disconnect                       trusted            desktop      bindings async
 android_adb_pair                             trusted            desktop      bindings async
+android_adb_tcpip                            trusted            desktop      bindings async
 android_apk_diff                             always             project_host bindings async
 android_apk_inspect                          always             project_host bindings async
+android_avd_clone                            trusted            desktop      bindings async
+android_avd_config_path                      outside_restricted desktop      bindings async
 android_avd_create                           trusted            desktop      bindings async
 android_avd_delete                           trusted            desktop      bindings async
 android_avd_launch                           trusted            desktop      bindings async
@@ -98,6 +101,7 @@ android_device_fs_list                       trusted            desktop      bin
 android_device_fs_mkdir                      trusted            desktop      bindings async
 android_device_fs_pull                       trusted            desktop      bindings async
 android_device_fs_push                       trusted            desktop      bindings async
+android_device_fs_rename                     trusted            desktop      bindings async
 android_device_props                         trusted            desktop      bindings async
 android_device_quick_control                 trusted            desktop      bindings async
 android_devices                              trusted            desktop      bindings async
@@ -106,12 +110,15 @@ android_emulator_stop                        trusted            desktop      bin
 android_forward_jdwp                         trusted            desktop      bindings async
 android_lint_report                          always             project_host bindings async
 android_logcat                               trusted            desktop      bindings async
+android_mdns_services                        outside_restricted desktop      bindings async
 android_process_map                          trusted            desktop      bindings async
 android_remove_forward                       trusted            desktop      bindings async
 android_resolve_resource                     always             project_host bindings async
 android_resources                            always             project_host bindings async
 android_run_lint                             trusted            project_host bindings async
 android_screencap                            trusted            desktop      bindings async
+android_screenrecord_start                   trusted            desktop      bindings async
+android_screenrecord_stop                    trusted            desktop      bindings async
 android_ui_snapshot                          trusted            desktop      bindings async
 app_build_info                               always             desktop      bindings sync
 app_cancel_quit                              always             desktop      bindings sync

@@ -213,6 +213,123 @@ pub fn delete_avd_in(avd_dir: &Path, name: &str) -> IdeResult<()> {
     Ok(())
 }
 
+/// Returns the `config.ini` path of AVD `name` so the IDE can open it directly in the editor.
+pub fn avd_config_path(name: &str) -> IdeResult<PathBuf> {
+    let dir = avd_home_dir().ok_or_else(|| IdeError::unavailable("Could not locate AVD home directory"))?;
+    avd_config_path_in(&dir, name)
+}
+
+pub fn avd_config_path_in(avd_dir: &Path, name: &str) -> IdeResult<PathBuf> {
+    let name = validate_avd_name(name)?;
+    let (_, folder) = resolve_avd_folder(avd_dir, name);
+    let cfg = folder.join("config.ini");
+    if !cfg.is_file() {
+        return Err(IdeError::not_found(format!("AVD '{name}' config.ini does not exist")));
+    }
+    Ok(cfg)
+}
+
+fn copy_dir_recursive(src: &Path, dst: &Path) -> IdeResult<()> {
+    std::fs::create_dir_all(dst)?;
+    for entry in std::fs::read_dir(src)? {
+        let entry = entry?;
+        let fname = entry.file_name();
+        let name = fname.to_string_lossy();
+        // Skip runtime lock files and heavy snapshot caches when cloning an AVD.
+        if name.ends_with(".lock") || name == "snapshots" {
+            continue;
+        }
+        let from = entry.path();
+        let to = dst.join(&fname);
+        if from.is_dir() {
+            copy_dir_recursive(&from, &to)?;
+        } else if from.is_file() {
+            std::fs::copy(&from, &to)?;
+        }
+    }
+    Ok(())
+}
+
+/// Clones an existing AVD `source_name` to a new AVD `new_name`, rewriting `.ini` and `config.ini` metadata.
+pub fn clone_avd(source_name: &str, new_name: &str) -> IdeResult<AndroidAvd> {
+    let dir = avd_home_dir().ok_or_else(|| IdeError::unavailable("Could not locate AVD home directory"))?;
+    clone_avd_in(&dir, source_name, new_name)
+}
+
+pub fn clone_avd_in(avd_dir: &Path, source_name: &str, new_name: &str) -> IdeResult<AndroidAvd> {
+    let src_name = validate_avd_name(source_name)?;
+    let dst_name = validate_avd_name(new_name)?;
+    if src_name == dst_name {
+        return Err(IdeError::invalid("New AVD name must be different from the source AVD"));
+    }
+    let (src_ini, src_folder) = resolve_avd_folder(avd_dir, src_name);
+    if !src_ini.is_file() || !src_folder.is_dir() {
+        return Err(IdeError::not_found(format!("Source AVD '{src_name}' does not exist")));
+    }
+    let dst_ini = avd_dir.join(format!("{dst_name}.ini"));
+    let dst_folder = avd_dir.join(format!("{dst_name}.avd"));
+    if dst_ini.exists() || dst_folder.exists() {
+        return Err(IdeError::invalid(format!("AVD '{dst_name}' already exists")));
+    }
+
+    copy_dir_recursive(&src_folder, &dst_folder)?;
+
+    let ini_text = std::fs::read_to_string(&src_ini)?;
+    let mut new_ini_lines = Vec::new();
+    let mut saw_path = false;
+    let mut saw_rel = false;
+    for line in ini_text.lines() {
+        if line.trim_start().starts_with("path=") {
+            new_ini_lines.push(format!("path={}", dst_folder.display()));
+            saw_path = true;
+        } else if line.trim_start().starts_with("path.rel=") {
+            new_ini_lines.push(format!("path.rel=avd/{dst_name}.avd"));
+            saw_rel = true;
+        } else {
+            new_ini_lines.push(line.to_owned());
+        }
+    }
+    if !saw_path {
+        new_ini_lines.push(format!("path={}", dst_folder.display()));
+    }
+    if !saw_rel {
+        new_ini_lines.push(format!("path.rel=avd/{dst_name}.avd"));
+    }
+    std::fs::write(&dst_ini, format!("{}\n", new_ini_lines.join("\n")))?;
+
+    let dst_cfg = dst_folder.join("config.ini");
+    if dst_cfg.is_file() {
+        let cfg_text = std::fs::read_to_string(&dst_cfg)?;
+        let display = dst_name.replace('_', " ");
+        let mut out_lines = Vec::new();
+        let mut saw_display = false;
+        let mut saw_id = false;
+        for line in cfg_text.lines() {
+            if line.trim_start().starts_with("avd.ini.displayname=") {
+                out_lines.push(format!("avd.ini.displayname={display}"));
+                saw_display = true;
+            } else if line.trim_start().starts_with("AvdId=") {
+                out_lines.push(format!("AvdId={dst_name}"));
+                saw_id = true;
+            } else {
+                out_lines.push(line.to_owned());
+            }
+        }
+        if !saw_display {
+            out_lines.push(format!("avd.ini.displayname={display}"));
+        }
+        if !saw_id {
+            out_lines.push(format!("AvdId={dst_name}"));
+        }
+        std::fs::write(&dst_cfg, format!("{}\n", out_lines.join("\n")))?;
+    }
+
+    list_avds_in(avd_dir)
+        .into_iter()
+        .find(|a| a.name == dst_name)
+        .ok_or_else(|| IdeError::internal("Cloned AVD could not be loaded"))
+}
+
 /// Lists installed Android system images under `<sdk>/system-images/`.
 pub fn list_system_images(sdk_root: Option<&Path>) -> Vec<AndroidSystemImage> {
     let root = sdk_root.map(Path::to_path_buf).or_else(|| resolve_sdk(None, None).map(|info| PathBuf::from(info.root)));
@@ -498,5 +615,34 @@ mod tests {
                 "system-images;android-34;default;x86_64",
             ]
         );
+    }
+
+    #[test]
+    fn clones_avd_and_resolves_config_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let avd_dir = dir.path();
+        let src_folder = avd_dir.join("Pixel_8.avd");
+        std::fs::create_dir_all(&src_folder).unwrap();
+        std::fs::write(
+            avd_dir.join("Pixel_8.ini"),
+            format!("path={}\npath.rel=avd/Pixel_8.avd\ntarget=android-35\n", src_folder.display()),
+        )
+        .unwrap();
+        std::fs::write(
+            src_folder.join("config.ini"),
+            "AvdId=Pixel_8\navd.ini.displayname=Pixel 8\nabi.type=arm64-v8a\n",
+        )
+        .unwrap();
+
+        let cfg = avd_config_path_in(avd_dir, "Pixel_8").unwrap();
+        assert_eq!(cfg, src_folder.join("config.ini"));
+
+        let cloned = clone_avd_in(avd_dir, "Pixel_8", "Pixel_8_Copy").unwrap();
+        assert_eq!(cloned.name, "Pixel_8_Copy");
+        assert_eq!(cloned.display_name, "Pixel 8 Copy");
+        assert_eq!(cloned.api_level.as_deref(), Some("android-35"));
+        assert_eq!(cloned.abi.as_deref(), Some("arm64-v8a"));
+        assert!(avd_dir.join("Pixel_8_Copy.avd/config.ini").is_file());
+        assert!(clone_avd_in(avd_dir, "Pixel_8", "Pixel_8_Copy").is_err());
     }
 }

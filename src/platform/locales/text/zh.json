@@ -11786,5 +11786,22 @@
   "Empty Views Activity": "空 Views Activity",
   "Empty Compose Activity": "空 Compose Activity",
   "Minimum SDK:": "最低 SDK：",
-  "Target SDK:": "目标 SDK："
+  "Target SDK:": "目标 SDK：",
+  "Synced changes back to device": "已将修改同步回设备",
+  "Could not sync file back to device": "无法将文件同步回设备",
+  "Opened device file (auto-sync on save)": "已打开设备文件（保存时自动同步回设备）",
+  "Rename on Device": "重命名设备文件",
+  "Could not rename device entry": "无法重命名设备条目",
+  "Screen recording saved": "录屏已保存",
+  "Screen recording started": "已开始录屏",
+  "TCP/IP debugging enabled on port 5555": "已开启 5555 端口 TCP/IP 调试",
+  "Duplicate Virtual Device": "复制虚拟设备",
+  "New AVD name:": "新 AVD 名称：",
+  "Virtual device duplicated": "虚拟设备已复制",
+  "Stop Rec": "停止录屏",
+  "Cycle device font scale": "切换设备字体缩放比例",
+  "Enable wireless ADB on port 5555": "开启 5555 端口无线 ADB",
+  "Duplicate AVD": "复制 AVD",
+  "Edit config.ini": "编辑 config.ini",
+  "Discovered wireless ADB services (mDNS):": "已发现无线 ADB 服务 (mDNS)："
 }

@@ -2,8 +2,8 @@
 
 use crate::state::AppState;
 use ide_android::{
-    AndroidAvd, AndroidDebugProcess, AndroidDevice, AndroidDeviceProps, AndroidQuickControl, AndroidSystemImage,
-    AndroidUiSnapshot, BootedSimulator, DeviceFileEntry, LogcatLine,
+    AndroidAvd, AndroidDebugProcess, AndroidDevice, AndroidDeviceProps, AndroidMdnsService, AndroidQuickControl,
+    AndroidSystemImage, AndroidUiSnapshot, BootedSimulator, DeviceFileEntry, LogcatLine,
 };
 use ide_command::desktop_command;
 use ide_core::ipc_path::IpcPath;
@@ -299,10 +299,75 @@ pub async fn ios_simulator_log(
     result
 }
 
+/// Lists discovered ADB wireless mDNS services (`adb mdns services`).
+#[desktop_command(trust = outside_restricted)]
+#[tauri::command]
+#[specta::specta]
+pub async fn android_mdns_services() -> IdeResult<Vec<AndroidMdnsService>> {
+    blocking(|| ide_android::adb_mdns_services(None)).await
+}
+
+/// Switches a USB-connected Android device to TCP/IP mode (`adb -s <serial> tcpip <port>`).
+#[desktop_command(trust = trusted)]
+#[tauri::command]
+#[specta::specta]
+pub async fn android_adb_tcpip(serial: String, port: u16) -> IdeResult<String> {
+    blocking(move || ide_android::adb_tcpip(&serial, port, None)).await
+}
+
+/// Starts recording `serial`'s screen to a temporary device `.mp4`.
+#[desktop_command(trust = trusted)]
+#[tauri::command]
+#[specta::specta]
+pub async fn android_screenrecord_start(serial: String) -> IdeResult<String> {
+    blocking(move || ide_android::adb_screenrecord_start(&serial, None)).await
+}
+
+/// Stops an active screen recording on `serial` and returns the pulled local `.mp4` path.
+#[desktop_command(trust = trusted)]
+#[tauri::command]
+#[specta::specta]
+pub async fn android_screenrecord_stop(serial: String) -> IdeResult<IpcPath> {
+    blocking(move || ide_android::adb_screenrecord_stop(&serial, None).map(IpcPath::from)).await
+}
+
+/// Clones an existing AVD to a new AVD name.
+#[desktop_command(trust = trusted)]
+#[tauri::command]
+#[specta::specta]
+pub async fn android_avd_clone(source_name: String, new_name: String) -> IdeResult<AndroidAvd> {
+    blocking(move || ide_android::clone_avd(&source_name, &new_name)).await
+}
+
+/// Returns the `config.ini` path for AVD `name` so it can be opened directly in the editor.
+#[desktop_command(trust = outside_restricted)]
+#[tauri::command]
+#[specta::specta]
+pub async fn android_avd_config_path(name: String) -> IdeResult<IpcPath> {
+    blocking(move || ide_android::avd_config_path(&name).map(IpcPath::from)).await
+}
+
+/// Renames or moves a file or directory on `serial` (`mv`).
+#[desktop_command(trust = trusted)]
+#[tauri::command]
+#[specta::specta]
+pub async fn android_device_fs_rename(
+    serial: String,
+    old_path: String,
+    new_path: String,
+    run_as_package: Option<String>,
+) -> IdeResult<()> {
+    blocking(move || ide_android::device_fs_rename(&serial, &old_path, &new_path, run_as_package.as_deref(), None))
+        .await
+}
+
 ide_command::desktop_domain!(
     android_adb_connect,
     android_adb_disconnect,
     android_adb_pair,
+    android_adb_tcpip,
+    android_avd_clone,
+    android_avd_config_path,
     android_avd_create,
     android_avd_delete,
     android_avd_launch,
@@ -315,6 +380,7 @@ ide_command::desktop_domain!(
     android_device_fs_mkdir,
     android_device_fs_pull,
     android_device_fs_push,
+    android_device_fs_rename,
     android_device_props,
     android_device_quick_control,
     android_devices,
@@ -322,9 +388,12 @@ ide_command::desktop_domain!(
     android_emulator_stop,
     android_forward_jdwp,
     android_logcat,
+    android_mdns_services,
     android_process_map,
     android_remove_forward,
     android_screencap,
+    android_screenrecord_start,
+    android_screenrecord_stop,
     android_ui_snapshot,
     ios_booted_simulators,
     ios_simulator_log

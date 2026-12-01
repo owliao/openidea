@@ -10,6 +10,7 @@ import { lazyComponent } from "@/ui";
 import { registerToolWindow } from "@/workbench/contributions";
 import { androidModulesOf, resetAndroidVariants, syncAndroidVariantsProject } from "@/workbench/androidVariants";
 import { attachDebuggerToAndroidProcess } from "./attachDebugger";
+import { registerDeviceEditSync } from "./deviceSync";
 import { dumpAndroidHeap } from "./dumpHeap";
 import { clearAndroidLintDiagnostics, runAndroidLint } from "./lint";
 import { registerAndroidResources } from "./resources";
@@ -68,6 +69,7 @@ export function activate(): () => void {
   const unsubBuild = useBuildModel.subscribe(sync);
   const unsubProject = useProject.subscribe(sync);
   const disposeResources = registerAndroidResources();
+  const disposeDeviceSync = registerDeviceEditSync();
   const disposeActions = registerActions([
     {
       id: "android.reloadVariants",
@@ -125,6 +127,7 @@ export function activate(): () => void {
     unsubBuild();
     unsubProject();
     disposeResources();
+    disposeDeviceSync();
     disposeActions();
     for (const dispose of disposeToolWindows) dispose();
     disposeToolWindows = [];

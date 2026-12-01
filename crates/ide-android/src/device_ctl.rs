@@ -7,12 +7,32 @@ use ide_core::process::prepare;
 use ide_core::{IdeError, IdeResult};
 use serde::{Deserialize, Serialize};
 use specta::Type;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
+use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const ADB_QUICK: Duration = Duration::from_secs(20);
 const PNG_MAGIC: &[u8] = b"\x89PNG\r\n\x1a\n";
+
+struct ActiveScreenRecord {
+    child: Child,
+    remote_path: String,
+    adb: PathBuf,
+}
+
+static SCREEN_RECORDS: LazyLock<Mutex<HashMap<String, ActiveScreenRecord>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// One discovered ADB wireless mDNS service (`adb mdns services`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AndroidMdnsService {
+    pub name: String,
+    pub service_type: String,
+    pub address: String,
+}
 
 /// A quick control action executed on a connected Android device via `adb shell`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -21,6 +41,7 @@ pub enum AndroidQuickControl {
     DarkMode { enabled: bool },
     LayoutBounds { enabled: bool },
     KeyEvent { keycode: u32 },
+    FontScale { scale: String },
 }
 
 fn resolve_adb(sdk_root: Option<&Path>) -> IdeResult<PathBuf> {
@@ -162,8 +183,140 @@ pub fn adb_quick_control(serial: &str, control: AndroidQuickControl, sdk_root: O
                 return Err(IdeError::unavailable(format!("Failed to send keyevent {keycode}: {}", out.stderr.trim())));
             }
         }
+        AndroidQuickControl::FontScale { scale } => {
+            let scale = validate_font_scale(&scale)?;
+            let mut cmd = Command::new(&adb);
+            cmd.args(["-s", serial, "shell", "settings", "put", "system", "font_scale", scale]);
+            let out = process::run(cmd, ADB_QUICK, None)?;
+            if !out.success {
+                return Err(IdeError::unavailable(format!("Failed to set font scale: {}", out.stderr.trim())));
+            }
+        }
     }
     Ok(())
+}
+
+fn validate_font_scale(raw: &str) -> IdeResult<&str> {
+    let trimmed = raw.trim();
+    let parsed: f32 = trimmed.parse().map_err(|_| IdeError::invalid("Font scale must be a decimal number"))?;
+    if !(0.5..=2.0).contains(&parsed) {
+        return Err(IdeError::invalid("Font scale must be between 0.5 and 2.0"));
+    }
+    Ok(trimmed)
+}
+
+/// Switches a USB-connected device to listen for ADB over TCP/IP (`adb -s <serial> tcpip <port>`).
+pub fn adb_tcpip(serial: &str, port: u16, sdk_root: Option<&Path>) -> IdeResult<String> {
+    if port < 1024 {
+        return Err(IdeError::invalid("TCP/IP port must be >= 1024"));
+    }
+    let adb = resolve_adb(sdk_root)?;
+    let port_str = port.to_string();
+    let mut cmd = Command::new(adb);
+    cmd.args(["-s", serial, "tcpip", &port_str]);
+    let out = process::run(cmd, ADB_QUICK, None)?;
+    let combined = format!("{}\n{}", out.stdout.trim(), out.stderr.trim()).trim().to_owned();
+    if !out.success {
+        return Err(IdeError::unavailable(if combined.is_empty() { "adb tcpip failed".to_owned() } else { combined }));
+    }
+    Ok(combined)
+}
+
+/// Parses `adb mdns services` stdout lines into structured mDNS entries.
+pub fn parse_mdns_services(output: &str) -> Vec<AndroidMdnsService> {
+    let mut services = Vec::new();
+    for line in output.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with("List of") {
+            continue;
+        }
+        let cols: Vec<&str> = trimmed.split_whitespace().collect();
+        if cols.len() >= 3 {
+            services.push(AndroidMdnsService {
+                name: cols[0].to_owned(),
+                service_type: cols[1].to_owned(),
+                address: cols[2].to_owned(),
+            });
+        }
+    }
+    services
+}
+
+/// Lists discovered ADB wireless mDNS services (`adb mdns services`).
+pub fn adb_mdns_services(sdk_root: Option<&Path>) -> IdeResult<Vec<AndroidMdnsService>> {
+    let adb = resolve_adb(sdk_root)?;
+    let mut cmd = Command::new(adb);
+    cmd.args(["mdns", "services"]);
+    let out = process::run(cmd, ADB_QUICK, None)?;
+    if !out.success {
+        return Ok(Vec::new());
+    }
+    Ok(parse_mdns_services(&out.stdout))
+}
+
+/// Starts recording `serial`'s screen to a temporary device `.mp4` via `adb shell screenrecord`.
+pub fn adb_screenrecord_start(serial: &str, sdk_root: Option<&Path>) -> IdeResult<String> {
+    let mut map = SCREEN_RECORDS.lock().map_err(|_| IdeError::internal("screenrecord lock poisoned"))?;
+    if map.contains_key(serial) {
+        return Err(IdeError::invalid("Screen recording is already running for this device"));
+    }
+    let adb = resolve_adb(sdk_root)?;
+    let ts = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+    let remote = format!("/sdcard/openidea_rec_{ts}.mp4");
+    let mut cmd = Command::new(&adb);
+    cmd.args(["-s", serial, "shell", "screenrecord", "--time-limit", "180", &remote]);
+    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    let child = prepare(&mut cmd).spawn()?;
+    map.insert(serial.to_owned(), ActiveScreenRecord { child, remote_path: remote.clone(), adb });
+    Ok(remote)
+}
+
+/// Stops an active screen recording on `serial`, pulls the `.mp4` locally, and cleans up the device file.
+pub fn adb_screenrecord_stop(serial: &str, sdk_root: Option<&Path>) -> IdeResult<PathBuf> {
+    let active = {
+        let mut map = SCREEN_RECORDS.lock().map_err(|_| IdeError::internal("screenrecord lock poisoned"))?;
+        map.remove(serial).ok_or_else(|| IdeError::invalid("No active screen recording for this device"))?
+    };
+    let adb = sdk_root.and_then(adb_in_sdk).unwrap_or(active.adb);
+    // Ask Android's screenrecord to flush MP4 trailer cleanly via SIGINT.
+    let mut sig = Command::new(&adb);
+    sig.args(["-s", serial, "shell", "pkill", "-INT", "screenrecord"]);
+    let _ = process::run(sig, Duration::from_secs(5), None);
+
+    let mut child = active.child;
+    let deadline = std::time::Instant::now() + Duration::from_secs(4);
+    while std::time::Instant::now() < deadline {
+        if child.try_wait().ok().flatten().is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(120));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    // Brief pause so the MP4 moov atom is flushed to /sdcard before pull.
+    std::thread::sleep(Duration::from_millis(400));
+
+    let safe_serial: String = serial.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+    let ts = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+    let dest = std::env::temp_dir().join(format!("openidea-android-{safe_serial}-{ts}.mp4"));
+
+    let mut pull = Command::new(&adb);
+    pull.args(["-s", serial, "pull", &active.remote_path]).arg(&dest);
+    let pull_out = process::run(pull, Duration::from_secs(60), None)?;
+
+    let mut rm = Command::new(&adb);
+    rm.args(["-s", serial, "shell", "rm", "-f", &active.remote_path]);
+    let _ = process::run(rm, Duration::from_secs(5), None);
+
+    if !pull_out.success || !dest.is_file() {
+        let msg = if !pull_out.stderr.trim().is_empty() { pull_out.stderr.trim() } else { pull_out.stdout.trim() };
+        return Err(IdeError::unavailable(if msg.is_empty() {
+            "Failed to pull screen recording from device".to_owned()
+        } else {
+            msg.to_owned()
+        }));
+    }
+    Ok(dest)
 }
 
 /// Dumps a Java/ART heap snapshot (`.hprof`) for `process` (PID or package name) on `serial`,
@@ -348,6 +501,23 @@ mod tests {
         assert!(validate_host_port("no-port").is_err());
         assert!(validate_host_port("192.168.1.5:5555 && rm -rf /").is_err());
         assert!(adb_pair("192.168.1.5:37123", "abc123", None).is_err());
+        assert!(validate_font_scale("1.15").is_ok());
+        assert!(validate_font_scale("3.5").is_err());
+        assert!(validate_font_scale("abc").is_err());
+    }
+
+    #[test]
+    fn parses_adb_mdns_services_output() {
+        let sample = "\
+List of discovered mdns services
+adb-123456-abcdef\t_adb-tls-pairing._tcp\t192.168.1.42:37123
+adb-123456-abcdef\t_adb-tls-connect._tcp\t192.168.1.42:41234
+";
+        let services = parse_mdns_services(sample);
+        assert_eq!(services.len(), 2);
+        assert_eq!(services[0].service_type, "_adb-tls-pairing._tcp");
+        assert_eq!(services[0].address, "192.168.1.42:37123");
+        assert_eq!(services[1].service_type, "_adb-tls-connect._tcp");
     }
 
     #[test]

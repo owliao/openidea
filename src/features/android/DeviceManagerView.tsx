@@ -11,6 +11,7 @@ import {
   commands,
   isTauri,
   type AndroidDeviceProps,
+  type AndroidMdnsService,
   type AndroidQuickControl,
   type AndroidSystemImage,
 } from "@/platform/ipc";
@@ -50,11 +51,14 @@ export function DeviceManagerView() {
   const [propsMap, setPropsMap] = useState<Record<string, AndroidDeviceProps>>({});
   const [darkState, setDarkState] = useState<Record<string, boolean>>({});
   const [boundsState, setBoundsState] = useState<Record<string, boolean>>({});
+  const [recordingState, setRecordingState] = useState<Record<string, boolean>>({});
+  const [fontScaleState, setFontScaleState] = useState<Record<string, string>>({});
 
   // Pair Wi-Fi dialog state.
   const [pairOpen, setPairOpen] = useState(false);
   const [pairHostPort, setPairHostPort] = useState("");
   const [pairCode, setPairCode] = useState("");
+  const [mdnsServices, setMdnsServices] = useState<AndroidMdnsService[]>([]);
 
   // Create AVD dialog state.
   const [createOpen, setCreateOpen] = useState(false);
@@ -167,6 +171,84 @@ export function DeviceManagerView() {
     }
   };
 
+  const openPairDialog = async () => {
+    setPairOpen(true);
+    if (!isTauri()) return;
+    try {
+      const list = await call(commands.androidMdnsServices());
+      setMdnsServices(list);
+    } catch {
+      setMdnsServices([]);
+    }
+  };
+
+  const handleToggleScreenRecord = (serial: string) =>
+    runAction(`rec:${serial}`, async () => {
+      if (recordingState[serial]) {
+        const savedPath = await call(commands.androidScreenrecordStop(serial));
+        setRecordingState((prev) => ({ ...prev, [serial]: false }));
+        notifications().notify({
+          group: "android",
+          level: "info",
+          title: "Screen recording saved",
+          body: savedPath,
+        });
+      } else {
+        await call(commands.androidScreenrecordStart(serial));
+        setRecordingState((prev) => ({ ...prev, [serial]: true }));
+        notifications().notify({
+          group: "android",
+          level: "info",
+          title: "Screen recording started",
+          body: serial,
+        });
+      }
+    });
+
+  const handleCycleFontScale = (serial: string) => {
+    const scales = ["0.85", "1.0", "1.15", "1.3"];
+    const cur = fontScaleState[serial] ?? "1.0";
+    const next = scales[(scales.indexOf(cur) + 1) % scales.length]!;
+    setFontScaleState((prev) => ({ ...prev, [serial]: next }));
+    void handleQuickControl(serial, { kind: "fontScale", scale: next });
+  };
+
+  const handleTcpip = (serial: string) =>
+    runAction(`tcpip:${serial}`, async () => {
+      const msg = await call(commands.androidAdbTcpip(serial, 5555));
+      notifications().notify({
+        group: "android",
+        level: "info",
+        title: "TCP/IP debugging enabled on port 5555",
+        body: msg,
+      });
+    });
+
+  const handleCloneAvd = async (sourceName: string) => {
+    const nextName = await promptInput({
+      title: "Duplicate Virtual Device",
+      label: "New AVD name:",
+      initial: `${sourceName}_Copy`,
+    });
+    if (!nextName) return;
+    await runAction(`clone:${sourceName}`, async () => {
+      await call(commands.androidAvdClone(sourceName, nextName.trim()));
+      notifications().notify({
+        group: "android",
+        level: "info",
+        title: "Virtual device duplicated",
+        body: nextName.trim(),
+      });
+      handleRefresh();
+    });
+  };
+
+  const handleEditAvdConfig = (name: string) =>
+    runAction(`cfg:${name}`, async () => {
+      const path = await call(commands.androidAvdConfigPath(name));
+      await editorService().openFile(path, { focus: true });
+    });
+
   const handleCreateAvd = () =>
     runAction("create-avd", async () => {
       if (!avdImage) return;
@@ -231,7 +313,7 @@ export function DeviceManagerView() {
           type="button"
           className={styles.keyBtn}
           disabled={!isTauri() || busy !== null}
-          onClick={() => setPairOpen(true)}
+          onClick={() => void openPairDialog()}
         >
           <T>Pair Wi-Fi</T>
         </button>
@@ -320,6 +402,34 @@ export function DeviceManagerView() {
                         disabled={busy !== null}
                         onClick={() => void handleScreenshot(d.serial)}
                       />
+                      <button
+                        type="button"
+                        className={styles.keyBtn}
+                        disabled={busy !== null}
+                        onClick={() => void handleToggleScreenRecord(d.serial)}
+                      >
+                        {recordingState[d.serial] ? <T>Stop Rec</T> : <T>Record</T>}
+                      </button>
+                      <button
+                        type="button"
+                        className={styles.keyBtn}
+                        title="Cycle device font scale"
+                        disabled={busy !== null}
+                        onClick={() => handleCycleFontScale(d.serial)}
+                      >
+                        {fontScaleState[d.serial] ? `${fontScaleState[d.serial]}x` : "1.0x"}
+                      </button>
+                      {!isEmulatorSerial(d.serial) && !isWirelessSerial(d.serial) && (
+                        <button
+                          type="button"
+                          className={styles.keyBtn}
+                          title="Enable wireless ADB on port 5555"
+                          disabled={busy !== null}
+                          onClick={() => void handleTcpip(d.serial)}
+                        >
+                          TCP/IP
+                        </button>
+                      )}
                       <IconButton
                         icon={dark ? "sun" : "moon"}
                         title={dark ? "Switch to Light Mode" : "Switch to Dark Mode"}
@@ -475,6 +585,20 @@ export function DeviceManagerView() {
                           <T>Wipe</T>
                         </button>
                         <IconButton
+                          icon="copy"
+                          title="Duplicate AVD"
+                          size="small"
+                          disabled={busy !== null}
+                          onClick={() => void handleCloneAvd(avd.name)}
+                        />
+                        <IconButton
+                          icon="edit"
+                          title="Edit config.ini"
+                          size="small"
+                          disabled={busy !== null}
+                          onClick={() => void handleEditAvdConfig(avd.name)}
+                        />
+                        <IconButton
                           icon="trash"
                           title="Delete AVD"
                           size="small"
@@ -540,6 +664,23 @@ export function DeviceManagerView() {
           <span className={styles.hint}>
             <T>On your device, open Developer Options &gt; Wireless debugging &gt; Pair device with pairing code.</T>
           </span>
+          {mdnsServices.length > 0 && (
+            <div className={styles.field}>
+              <span className={styles.fieldLabel}>
+                <T>Discovered wireless ADB services (mDNS):</T>
+              </span>
+              {mdnsServices.map((svc) => (
+                <div key={`${svc.name}:${svc.address}`} className={styles.titleRow}>
+                  <span className={styles.meta}>
+                    {svc.address} ({svc.serviceType})
+                  </span>
+                  <button type="button" className={styles.keyBtn} onClick={() => setPairHostPort(svc.address)}>
+                    <T>Use</T>
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </Dialog>
 

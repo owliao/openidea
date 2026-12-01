@@ -318,6 +318,40 @@ pub fn device_fs_mkdir(
     Ok(())
 }
 
+/// Renames or moves a file or directory on `serial` (`mv`).
+pub fn device_fs_rename(
+    serial: &str,
+    old_path: &str,
+    new_path: &str,
+    run_as_pkg: Option<&str>,
+    sdk_root: Option<&Path>,
+) -> IdeResult<()> {
+    let old_norm = validate_remote_path(old_path)?;
+    let new_norm = validate_remote_path(new_path)?;
+    if old_norm == "/" || new_norm == "/" {
+        return Err(IdeError::invalid("Refusing to rename device root '/'"));
+    }
+    let adb = resolve_adb(sdk_root)?;
+    let mut cmd = Command::new(adb);
+    cmd.args(["-s", serial, "shell"]);
+    if let Some(pkg) = run_as_pkg.map(str::trim).filter(|s| !s.is_empty()) {
+        let pkg = validate_package(pkg)?;
+        let old_rel = run_as_relative(&old_norm, pkg);
+        let new_rel = run_as_relative(&new_norm, pkg);
+        if old_rel == "." || new_rel == "." {
+            return Err(IdeError::invalid("Refusing to rename package data root"));
+        }
+        cmd.args(["run-as", pkg, "mv", "--", &old_rel, &new_rel]);
+    } else {
+        cmd.args(["mv", "--", &old_norm, &new_norm]);
+    }
+    let out = process::run(cmd, ADB_FS_TIMEOUT, None)?;
+    if !out.success {
+        return Err(IdeError::unavailable(format!("mv failed: {}", out.stderr.trim())));
+    }
+    Ok(())
+}
+
 /// Deletes a file or directory on `serial` (`rm -rf`), refusing root paths.
 pub fn device_fs_delete(
     serial: &str,

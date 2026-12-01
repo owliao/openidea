@@ -15,6 +15,7 @@ import { androidModulesOf } from "@/workbench/androidVariants";
 import { editorService, notifications } from "@/workbench/contributions";
 import { promptInput } from "@/workbench/inputDialogs";
 import { confirm } from "@/workbench/messages";
+import { isEditableDeviceTextFile, trackDeviceEdit } from "./deviceSync";
 import styles from "./DeviceExplorer.module.css";
 
 const SQLITE_EXTS = [".db", ".sqlite", ".sqlite3", ".db3"];
@@ -143,7 +144,22 @@ export function DeviceExplorerView() {
           body: entry.path,
         });
       } else {
+        if (isEditableDeviceTextFile(entry.name)) {
+          trackDeviceEdit(localPath, {
+            serial: activeSerial,
+            remotePath: entry.path,
+            runAsPackage: runAsPkg || null,
+          });
+        }
         await editorService().openFile(localPath, { focus: true });
+        if (isEditableDeviceTextFile(entry.name)) {
+          notifications().notify({
+            group: "android",
+            level: "info",
+            title: "Opened device file (auto-sync on save)",
+            body: entry.path,
+          });
+        }
       }
     } catch (e) {
       notifications().notify({
@@ -227,6 +243,30 @@ export function DeviceExplorerView() {
     }
   };
 
+  const handleRename = async (entry: DeviceFileEntry) => {
+    if (!activeSerial) return;
+    const nextName = await promptInput({
+      title: "Rename on Device",
+      label: "New name:",
+      initial: entry.name,
+    });
+    if (!nextName || nextName === entry.name) return;
+    if (nextName.includes("/")) return;
+    const parent = parentPath(entry.path);
+    const nextPath = parent === "/" ? `/${nextName}` : `${parent}/${nextName}`;
+    try {
+      await call(commands.androidDeviceFsRename(activeSerial, entry.path, nextPath, runAsPkg || null));
+      reload();
+    } catch (e) {
+      notifications().notify({
+        group: "android",
+        level: "error",
+        title: "Could not rename device entry",
+        body: errorText(e),
+      });
+    }
+  };
+
   const handleDelete = async (entry: DeviceFileEntry) => {
     if (!activeSerial) return;
     const name = entry.name;
@@ -260,6 +300,7 @@ export function DeviceExplorerView() {
       items.push({ label: "Save As…", run: () => void handleDownload(entry) });
     }
     items.push(
+      { label: "Rename…", run: () => void handleRename(entry) },
       { label: "Copy Path", run: () => void navigator.clipboard?.writeText(entry.path) },
       { kind: "separator" },
       { label: "Delete", danger: true, run: () => void handleDelete(entry) },
