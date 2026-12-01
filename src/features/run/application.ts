@@ -68,7 +68,23 @@ export function jvmTestConfig(fileConfig: RunConfig, className: string, method: 
         env: { ...fileConfig.env },
         args: withMavenTests(fileConfig.args, `${className}${method ? `#${method}` : ""}`),
       };
-    case "gradle":
+    case "gradle": {
+      const isAndroidInstrumented = fileConfig.args.some((a) => /(?:^|:)connected[A-Za-z0-9_]*AndroidTest$/.test(a));
+      if (isAndroidInstrumented) {
+        const baseArgs = fileConfig.args.filter(
+          (a) => !a.startsWith("-Pandroid.testInstrumentationRunnerArguments.class="),
+        );
+        return {
+          ...fileConfig,
+          id,
+          name,
+          env: { ...fileConfig.env },
+          args: [
+            ...baseArgs,
+            `-Pandroid.testInstrumentationRunnerArguments.class=${className}${method ? `#${method}` : ""}`,
+          ],
+        };
+      }
       return {
         ...fileConfig,
         id,
@@ -80,6 +96,7 @@ export function jvmTestConfig(fileConfig: RunConfig, className: string, method: 
           method ? `${className}.${method}` : className,
         ],
       };
+    }
   }
   return null;
 }

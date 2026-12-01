@@ -268,6 +268,24 @@ function byCypress(candidates: RunConfig[], relPath: string): RunConfig[] {
   return spec && cypress.length ? cypress : candidates.filter((c) => !cypress.includes(c));
 }
 
+/** Whether a Gradle run config executes an Android instrumented test task (`connected*AndroidTest`). */
+function isAndroidInstrumentedConfig(config: RunConfig): boolean {
+  return config.kind === "gradle" && config.args.some((a) => /(?:^|:)connected[A-Za-z0-9_]*AndroidTest$/.test(a));
+}
+
+/**
+ * Android modules carry both JVM unit tests (`src/test/`) and device instrumented tests
+ * (`src/androidTest/`): route each source set to its matching Gradle task.
+ */
+function byAndroidSourceSet(candidates: RunConfig[], relPath: string): RunConfig[] {
+  const instrumented = candidates.filter(isAndroidInstrumentedConfig);
+  if (!instrumented.length) return candidates;
+  const isInstrumentedFile = /(?:^|\/)src\/androidTest\//.test(relPath);
+  if (isInstrumentedFile) return instrumented;
+  const nonInstrumented = candidates.filter((c) => !isAndroidInstrumentedConfig(c));
+  return nonInstrumented.length ? nonInstrumented : candidates;
+}
+
 /**
  * Test configurations that can run `relPath` equally well (same, closest working
  * directory: `npm run test` and `npm run test:unit`…); the default one first.
@@ -284,7 +302,7 @@ export function testBasesFor(relPath: string, configs: RunConfig[], content?: st
     // `node` configurations run a file of their own; only Playwright's (`npx playwright test`) take a test file.
     .filter((c) => c.kind !== "node" || frameworkFor(c) === "playwright")
     .sort((a, b) => kinds.indexOf(a.kind) - kinds.indexOf(b.kind));
-  const best = allClosest(byCypress(candidates, relPath), relPath);
+  const best = allClosest(byAndroidSourceSet(byCypress(candidates, relPath), relPath), relPath);
   if (best.length) return content === undefined ? best : byRunner(best, content);
   return /\.py$/.test(relPath) ? [implicitPythonTests(relPath, configs, implicitPythonRunner(content ?? ""))] : [];
 }
@@ -368,6 +386,11 @@ export function testConfigFor(
     case "gradle": {
       // Class and method runs narrow this file configuration, so they inherit its subproject task.
       const module = inGradleModule(base, jvmModuleDir(relPath, configs));
+      if (isAndroidInstrumentedConfig(module)) {
+        return derived(module, relPath, {
+          args: [...module.args, `-Pandroid.testInstrumentationRunnerArguments.class=*${stem(relPath)}`],
+        });
+      }
       return derived(module, relPath, { args: [...module.args, "--tests", `*${stem(relPath)}`] });
     }
     case "maven":
