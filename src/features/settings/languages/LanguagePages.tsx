@@ -7,7 +7,15 @@ import { useProject } from "@/platform/project";
 import { useRunTargets } from "@/platform/pluginRunTargets";
 import { tx } from "@/platform/i18n";
 import { useEffect, useId, useMemo, useState } from "react";
-import { call, commands, type FlutterVersion, type Sdk } from "@/platform/ipc";
+import {
+  call,
+  commands,
+  isTauri,
+  type AndroidSdkInfo,
+  type AndroidSdkSource,
+  type FlutterVersion,
+  type Sdk,
+} from "@/platform/ipc";
 import { IconButton, Input, type SelectOption, T } from "@/ui";
 import { JAVA_LANGUAGE_LEVELS, PHP_LANGUAGE_LEVELS } from "@/platform/languageSettings";
 import { GlobListEditor, Row, Section, Select, Toggle } from "../components/Form";
@@ -766,6 +774,109 @@ export function TypeScriptPage() {
           <Select value={log ?? "off"} options={LOG_LEVELS} onChange={setLog} aria-label="tsserver log" />
         </Row>
       </Section>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Android SDK
+
+const ANDROID_SDK_HINT =
+  "The Android SDK used by Gradle builds (ANDROID_HOME / ANDROID_SDK_ROOT), adb, emulators and Android tools. Empty uses local.properties, ANDROID_HOME, or the default install location.";
+
+function androidSdkSourceLabel(source: AndroidSdkSource): string {
+  switch (source) {
+    case "setting":
+      return tx("Configured path");
+    case "localProperties":
+      return tx("From local.properties");
+    case "environment":
+      return tx("From ANDROID_HOME");
+    case "defaultLocation":
+      return tx("Default location");
+  }
+}
+
+function androidToolStatus(path: string | null): string {
+  return path ? tx("Installed") : tx("Not installed");
+}
+
+function androidCmdlineStatus(info: AndroidSdkInfo): string {
+  const tools = [info.sdkmanager && "sdkmanager", info.avdmanager && "avdmanager"].filter(Boolean);
+  return tools.length ? tools.join(", ") : tx("Not installed");
+}
+
+function AndroidSdkStatus({ sdk, state }: { sdk: string; state: { sdk: string; info: AndroidSdkInfo | null } | null }) {
+  if (!isTauri()) return null;
+  if (state?.sdk !== sdk) return <div>{tx("Checking the Android SDK…")}</div>;
+  const { info } = state;
+  if (!info) {
+    return (
+      <div className={styles.error} role="alert">
+        {sdk
+          ? tx(
+              "Not an Android SDK: this folder has no platform-tools, platforms, build-tools, cmdline-tools or emulator.",
+            )
+          : tx("Android SDK was not found. Install it or set ANDROID_HOME.")}
+      </div>
+    );
+  }
+  const parts = [tildify(info.root), androidSdkSourceLabel(info.source)];
+  return <div>{parts.join(" · ")}</div>;
+}
+
+export function AndroidPage() {
+  const [sdk, setSdk] = useSetting<string>("languages.android.sdk");
+  const current = sdk ?? "";
+  const [state, setState] = useState<{ sdk: string; info: AndroidSdkInfo | null } | null>(null);
+  useEffect(() => {
+    if (!isTauri()) return;
+    let live = true;
+    call(commands.sdkAndroidAt(current))
+      .then((info) => live && setState({ sdk: current, info }))
+      .catch(() => live && setState({ sdk: current, info: null }));
+    return () => {
+      live = false;
+    };
+  }, [current]);
+  const info = state?.sdk === current ? state.info : null;
+  return (
+    <div className={styles.page}>
+      <Section>
+        <Row
+          label="Android SDK location"
+          hint={
+            <>
+              <AndroidSdkStatus sdk={current} state={state} />
+              <T>{ANDROID_SDK_HINT}</T>
+            </>
+          }
+        >
+          <SdkField
+            kind="android"
+            value={current}
+            onChange={setSdk}
+            emptyLabel="Auto"
+            emptyDetail="local.properties, ANDROID_HOME, or default"
+            directory
+            browseTitle="Select Android SDK Directory"
+            aria-label="Android SDK location"
+          />
+        </Row>
+      </Section>
+      {info && (
+        <Section title="Detected SDK">
+          <Row label="Location">
+            <span className={styles.path}>{tildify(info.root)}</span>
+          </Row>
+          <Row label="Platform-Tools (adb)">{androidToolStatus(info.adb)}</Row>
+          <Row label="Emulator">{androidToolStatus(info.emulator)}</Row>
+          <Row label="Command-line Tools">{androidCmdlineStatus(info)}</Row>
+          <Row label="SDK Platforms">{info.platforms.length ? info.platforms.join(", ") : <T>None installed</T>}</Row>
+          <Row label="Build-Tools">{info.buildTools.length ? info.buildTools.join(", ") : <T>None installed</T>}</Row>
+          <Row label="NDK">{info.ndkVersions.length ? info.ndkVersions.join(", ") : <T>None installed</T>}</Row>
+        </Section>
+      )}
     </div>
   );
 }

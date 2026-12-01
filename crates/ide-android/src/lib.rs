@@ -10,9 +10,11 @@
 mod ios;
 mod model;
 mod process;
+mod sdk;
 
 pub use ios::{BootedSimulator, booted_simulators, parse_ndjson, parse_simulators, simulator_log};
 pub use model::*;
+pub use sdk::*;
 
 use ide_core::process::{own_group, prepare};
 use ide_core::{CancellationToken, IdeError, IdeResult};
@@ -41,21 +43,7 @@ fn exe(name: &str) -> String {
 /// Android SDK locations, most specific first: the environment, then the usual
 /// per-platform installs (a GUI app on macOS does not see a shell's `ANDROID_HOME`).
 fn sdk_roots() -> Vec<PathBuf> {
-    let mut roots: Vec<PathBuf> = ["ANDROID_HOME", "ANDROID_SDK_ROOT"]
-        .iter()
-        .filter_map(|key| std::env::var_os(key).map(PathBuf::from))
-        .collect();
-    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from);
-    if let Some(home) = home.filter(|_| !cfg!(windows)) {
-        roots.push(home.join("Library/Android/sdk"));
-        roots.push(home.join("Android/Sdk"));
-    }
-    if cfg!(windows)
-        && let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
-    {
-        roots.push(local.join("Android/Sdk"));
-    }
-    roots
+    sdk::env_and_default_sdk_roots().into_iter().map(|(root, _)| root).collect()
 }
 
 /// Locates the adb executable once per process; `OPENIDEA_ADB` overrides.

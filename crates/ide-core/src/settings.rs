@@ -1452,6 +1452,7 @@ pub struct LanguagesSettings {
     pub arduino: ArduinoSettings,
     pub zig: ZigSettings,
     pub flutter: FlutterSettings,
+    pub android: AndroidSettings,
     pub swift: SwiftSettings,
 }
 
@@ -1486,6 +1487,7 @@ impl Default for LanguagesSettings {
             arduino: ArduinoSettings::default(),
             zig: ZigSettings::default(),
             flutter: FlutterSettings::default(),
+            android: AndroidSettings::default(),
             swift: SwiftSettings::default(),
         }
     }
@@ -1797,6 +1799,15 @@ impl SwiftSettings {
 pub struct FlutterSettings {
     /// Flutter SDK root (holding `bin/flutter`); its `flutter` and Dart replace the ones on
     /// `PATH`. Empty = `PATH`.
+    pub sdk: String,
+}
+
+/// Languages & Frameworks › Android SDK.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(default, rename_all = "camelCase")]
+pub struct AndroidSettings {
+    /// Android SDK root (holding `platform-tools/`, `platforms/`, `build-tools/`…).
+    /// Empty = `local.properties` (`sdk.dir`), `ANDROID_HOME` / `ANDROID_SDK_ROOT`, or the platform default.
     pub sdk: String,
 }
 

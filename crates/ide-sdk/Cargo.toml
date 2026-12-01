@@ -10,6 +10,7 @@ base64.workspace = true
 dirs.workspace = true
 dunce.workspace = true
 ignore.workspace = true
+ide-android.workspace = true
 ide-core.workspace = true
 ide-language.workspace = true
 ide-run.workspace = true

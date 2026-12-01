@@ -1982,6 +1982,29 @@ export const commands = {
 	scaffoldTargetTaken: (location: string, name: string) => typedError<boolean, IdeError>(__TAURI_INVOKE("scaffold_target_taken", { location, name })),
 	scopeFiles: (pattern: string, limit: number) => typedError<ScopeFiles, IdeError>(__TAURI_INVOKE("scope_files", { pattern, limit })),
 	/**
+	 *  Inspects the Android SDK at `path`, or resolves the default SDK (`local.properties`,
+	 *  `ANDROID_HOME` / `ANDROID_SDK_ROOT`, or platform install directory) when `path` is empty.
+	 */
+	sdkAndroidAt: (path: string) => typedError<{
+	/**  Resolved SDK root directory. */
+	root: string,
+	source: AndroidSdkSource,
+	/**  `platform-tools/adb` when present. */
+	adb: string | null,
+	/**  `emulator/emulator` when present. */
+	emulator: string | null,
+	/**  `cmdline-tools/*\/bin/sdkmanager` (or legacy `tools/bin/sdkmanager`) when present. */
+	sdkmanager: string | null,
+	/**  `cmdline-tools/*\/bin/avdmanager` (or legacy `tools/bin/avdmanager`) when present. */
+	avdmanager: string | null,
+	/**  Installed `platforms/*` directories, newest API level first (e.g. `android-36`, `android-35`). */
+	platforms: string[],
+	/**  Installed `build-tools/*` versions, newest first (e.g. `36.0.0`, `35.0.0`). */
+	buildTools: string[],
+	/**  Installed `ndk/*` versions, newest first (e.g. `27.2.12479018`). */
+	ndkVersions: string[],
+} | null, IdeError>(__TAURI_INVOKE("sdk_android_at", { path })),
+	/**
 	 *  The project interpreter when it is a Docker or Compose run target's, with its snapshot.
 	 *  Off the calling thread: a WSL interpreter's packages are read over `\\wsl.localhost`.
 	 */
@@ -4289,6 +4312,47 @@ export type AndroidDevice = {
 	/**  The device's own name from the build (`ro.product.device`). */
 	device: string | null,
 	transportId: string | null,
+};
+
+/**  Tools and installed packages found inside an Android SDK directory. */
+export type AndroidSdkInfo = {
+	/**  Resolved SDK root directory. */
+	root: string,
+	source: AndroidSdkSource,
+	/**  `platform-tools/adb` when present. */
+	adb: string | null,
+	/**  `emulator/emulator` when present. */
+	emulator: string | null,
+	/**  `cmdline-tools/*\/bin/sdkmanager` (or legacy `tools/bin/sdkmanager`) when present. */
+	sdkmanager: string | null,
+	/**  `cmdline-tools/*\/bin/avdmanager` (or legacy `tools/bin/avdmanager`) when present. */
+	avdmanager: string | null,
+	/**  Installed `platforms/*` directories, newest API level first (e.g. `android-36`, `android-35`). */
+	platforms: string[],
+	/**  Installed `build-tools/*` versions, newest first (e.g. `36.0.0`, `35.0.0`). */
+	buildTools: string[],
+	/**  Installed `ndk/*` versions, newest first (e.g. `27.2.12479018`). */
+	ndkVersions: string[],
+};
+
+/**  Where an Android SDK root was discovered from. */
+export type AndroidSdkSource = 
+/**  Configured explicitly in Settings › Languages & Frameworks › Android SDK. */
+"setting" | 
+/**  `sdk.dir` in the project's `local.properties`. */
+"localProperties" | 
+/**  `ANDROID_HOME` or `ANDROID_SDK_ROOT`. */
+"environment" | 
+/**  Standard per-platform install location (`~/Library/Android/sdk`, `~/Android/Sdk`, …). */
+"defaultLocation";
+
+/**  Languages & Frameworks › Android SDK. */
+export type AndroidSettings = {
+	/**
+	 *  Android SDK root (holding `platform-tools/`, `platforms/`, `build-tools/`…).
+	 *  Empty = `local.properties` (`sdk.dir`), `ANDROID_HOME` / `ANDROID_SDK_ROOT`, or the platform default.
+	 */
+	sdk?: string,
 };
 
 export type AppInfo = {
@@ -10725,6 +10789,7 @@ export type LanguagesSettings_Deserialize = {
 	arduino?: ArduinoSettings,
 	zig?: ZigSettings,
 	flutter?: FlutterSettings,
+	android?: AndroidSettings,
 	swift?: SwiftSettings,
 };
 
@@ -10750,6 +10815,7 @@ export type LanguagesSettings_Serialize = {
 	arduino: ArduinoSettings,
 	zig: ZigSettings,
 	flutter: FlutterSettings,
+	android: AndroidSettings,
 	swift: SwiftSettings,
 };
 
@@ -14582,6 +14648,8 @@ export type SdkKind = "python" | "node" |
 "dotnet" | 
 /**  Flutter SDK roots. */
 "flutter" | 
+/**  Android SDK roots. */
+"android" | 
 /**  `Xcode.app` bundles. */
 "xcode";
 

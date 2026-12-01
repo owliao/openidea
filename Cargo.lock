@@ -4198,6 +4198,7 @@ dependencies = [
 name = "ide-android"
 version = "0.1.56"
 dependencies = [
+ "dunce",
  "ide-core",
  "serde",
  "serde_json",
@@ -4485,6 +4486,7 @@ dependencies = [
  "hyper-util",
  "ide-agent",
  "ide-analysis",
+ "ide-android",
  "ide-build",
  "ide-command",
  "ide-core",
@@ -4882,6 +4884,7 @@ dependencies = [
  "dirs 6.0.0",
  "dunce",
  "flate2",
+ "ide-android",
  "ide-core",
  "ide-language",
  "ide-run",

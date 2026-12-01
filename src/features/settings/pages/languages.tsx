@@ -43,6 +43,9 @@ const RustPage = lazyPage("languages.rust", () => import("../languages/LanguageP
 const TypeScriptPage = lazyPage("languages.typescript", () =>
   import("../languages/LanguagePages").then((m) => m.TypeScriptPage),
 );
+const AndroidPage = lazyPage("languages.android", () =>
+  import("../languages/LanguagePages").then((m) => m.AndroidPage),
+);
 const FlutterPage = lazyPage("languages.flutter", () =>
   import("../languages/LanguagePages").then((m) => m.FlutterPage),
 );
@@ -114,6 +117,28 @@ export const LANGUAGE_PAGES: PageSpec[] = [
       "uv",
     ],
     component: PythonInterpretersPage,
+  },
+  {
+    id: "languages.android",
+    projectScope: true,
+    defaultScope: "project",
+    title: "Android SDK",
+    group: LANGUAGES_GROUP,
+    order: 388,
+    keywords: [
+      "android sdk",
+      "android sdk location",
+      "android_home",
+      "android_sdk_root",
+      "adb",
+      "emulator",
+      "build-tools",
+      "ndk",
+      "sdkmanager",
+      "avdmanager",
+      "platforms",
+    ],
+    component: AndroidPage,
   },
   {
     id: "languages.flutter",

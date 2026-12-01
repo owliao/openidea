@@ -66,6 +66,8 @@ pub enum SdkKind {
     Dotnet,
     /// Flutter SDK roots.
     Flutter,
+    /// Android SDK roots.
+    Android,
     /// `Xcode.app` bundles.
     Xcode,
 }

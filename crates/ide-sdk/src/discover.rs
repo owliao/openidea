@@ -33,6 +33,7 @@ pub fn detect(kind: SdkKind, root: Option<&Path>) -> Vec<Sdk> {
         SdkKind::Zig => zig(),
         SdkKind::Dotnet => dotnet(),
         SdkKind::Flutter => crate::flutter::detect(),
+        SdkKind::Android => android(root),
         SdkKind::Xcode => xcode(),
     };
     if let Some(root) = root {
@@ -56,6 +57,7 @@ fn tool_of(kind: SdkKind) -> Option<Tool> {
         | SdkKind::TypeScript
         | SdkKind::Dotnet
         | SdkKind::Flutter
+        | SdkKind::Android
         | SdkKind::Xcode => None,
     }
 }
@@ -76,6 +78,34 @@ pub(crate) fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> Option<R>
         let handles: Vec<_> = items.iter().map(|item| s.spawn(|| f(item))).collect();
         handles.into_iter().filter_map(|h| h.join().ok().flatten()).collect()
     })
+}
+
+fn android(root: Option<&Path>) -> Vec<Sdk> {
+    ide_android::discover_sdks(root)
+        .into_iter()
+        .filter_map(|(path, source)| {
+            let info = ide_android::inspect_sdk_at(&path, source)?;
+            let version = info.platforms.first().cloned();
+            let name = match version.as_deref() {
+                Some(platform) => format!("Android SDK ({platform})"),
+                None => "Android SDK".to_owned(),
+            };
+            let source_label = match source {
+                ide_android::AndroidSdkSource::Setting => "custom",
+                ide_android::AndroidSdkSource::LocalProperties => "local.properties",
+                ide_android::AndroidSdkSource::Environment => "env",
+                ide_android::AndroidSdkSource::DefaultLocation => "system",
+            };
+            Some(Sdk {
+                path: path.clone().into(),
+                name,
+                version,
+                source: source_label.to_owned(),
+                home: Some(path.into()),
+                extra: None,
+            })
+        })
+        .collect()
 }
 
 fn dedupe_by_real_path(paths: Vec<(PathBuf, &'static str)>) -> Vec<(PathBuf, &'static str)> {

@@ -552,6 +552,11 @@ pub fn gradle_env(
     if let Some(home) = setting_path(root, &s.languages.java.gradle.user_home) {
         env.insert("GRADLE_USER_HOME".into(), home.to_string_lossy().into_owned());
     }
+    if let Some(home) = setting_path(root, &s.languages.android.sdk) {
+        let value = home.to_string_lossy().into_owned();
+        env.insert("ANDROID_HOME".into(), value.clone());
+        env.insert("ANDROID_SDK_ROOT".into(), value);
+    }
     env
 }
 
@@ -2709,8 +2714,11 @@ mod gradle_runtime_tests {
             assert_eq!(gradle_run_jdk(expected, Some(&installed[0]), &installed, Some((9, 0))), Some(&installed[0]));
             let mut settings = Settings::default();
             settings.languages.java.gradle.jvm = "custom-gradle-jdk".into();
+            settings.languages.android.sdk = "custom-android-sdk".into();
             let env = gradle_env(temp.path(), &settings, BTreeMap::from([("JAVA_HOME".into(), "/fallback".into())]));
             assert_eq!(env["JAVA_HOME"], temp.path().join("custom-gradle-jdk").to_string_lossy());
+            assert_eq!(env["ANDROID_HOME"], temp.path().join("custom-android-sdk").to_string_lossy());
+            assert_eq!(env["ANDROID_SDK_ROOT"], temp.path().join("custom-android-sdk").to_string_lossy());
         }
         let dir = temp.path().join("kotlin");
         for (gradle, target, expected) in

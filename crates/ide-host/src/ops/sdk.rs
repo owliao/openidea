@@ -503,6 +503,20 @@ pub async fn sdk_flutter_at(
     .await
 }
 
+/// Inspects the Android SDK at `path`, or resolves the default SDK (`local.properties`,
+/// `ANDROID_HOME` / `ANDROID_SDK_ROOT`, or platform install directory) when `path` is empty.
+#[command(trust = outside_restricted)]
+pub async fn sdk_android_at(host: &Host, window: &str, path: String) -> IdeResult<Option<ide_android::AndroidSdkInfo>> {
+    host.require_trust_if_project(window)?;
+    let root = host.project(window).ok().map(|p| p.root.clone());
+    blocking_value(move || {
+        let base = root.as_deref().unwrap_or_else(|| std::path::Path::new(""));
+        let explicit = ide_sdk::apply::setting_path(base, &path);
+        ide_android::resolve_sdk(explicit.as_deref(), root.as_deref())
+    })
+    .await
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
@@ -660,6 +674,7 @@ mod tests {
 
 ide_command::domain!(
     sdk:
+    sdk_android_at,
     sdk_detect,
     sdk_flutter_at,
     sdk_jdk_at,
