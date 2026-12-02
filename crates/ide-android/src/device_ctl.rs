@@ -464,10 +464,10 @@ pub fn filter_logcat_lines(lines: Vec<LogcatLine>, query: &LogcatSnapshotQuery<'
     let mut matched: Vec<LogcatLine> = lines
         .into_iter()
         .filter(|line| {
-            if let Some(min) = query.min_level {
-                if line.level == LogcatLevel::Unknown || line.level < min {
-                    return false;
-                }
+            if let Some(min) = query.min_level
+                && (line.level == LogcatLevel::Unknown || line.level < min)
+            {
+                return false;
             }
             if let Some(ref tag) = tag_filter
                 && !line.tag.to_ascii_lowercase().contains(tag)

@@ -462,6 +462,6 @@ pub fn find_merged_manifest(module_dir: &Path, variant: &str) -> Option<AndroidM
     ];
     let manifest_path = candidates.into_iter().find(|p| p.is_file())?;
     let blame_candidate = module_dir.join(format!("build/outputs/logs/manifest-merger-{variant}-report.txt"));
-    let blame_path = blame_candidate.is_file().then(|| IpcPath(blame_candidate));
+    let blame_path = blame_candidate.is_file().then_some(IpcPath(blame_candidate));
     Some(AndroidMergedManifest { manifest_path: IpcPath(manifest_path), blame_path })
 }

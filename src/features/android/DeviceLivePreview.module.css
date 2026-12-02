@@ -132,7 +132,7 @@
   border: 1px solid var(--border);
   overflow: hidden;
   cursor: pointer;
-  background: #000;
+  background: var(--bg-app);
 }
 
 .screenWrapHidden {

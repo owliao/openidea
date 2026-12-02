@@ -182,7 +182,7 @@ pub fn inspect_apk(path: &Path) -> IdeResult<ApkAnalysis> {
             file_count: count,
         })
         .collect();
-    categories.sort_by(|a, b| b.raw_size.cmp(&a.raw_size));
+    categories.sort_by_key(|a| std::cmp::Reverse(a.raw_size));
     dex_files.sort_by(|a, b| a.name.cmp(&b.name));
 
     Ok(ApkAnalysis {
