@@ -111,6 +111,7 @@ android_forward_jdwp                         trusted            desktop      bin
 android_generate_sources                     trusted            project_host bindings async
 android_generated_sources_status             always             project_host bindings async
 android_lint_report                          always             project_host bindings async
+android_live_input                           trusted            desktop      bindings async
 android_logcat                               trusted            desktop      bindings async
 android_mdns_services                        outside_restricted desktop      bindings async
 android_merged_manifest                      always             project_host bindings async

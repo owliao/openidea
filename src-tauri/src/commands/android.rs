@@ -2,8 +2,9 @@
 
 use crate::state::AppState;
 use ide_android::{
-    AndroidAvd, AndroidDebugProcess, AndroidDevice, AndroidDeviceProps, AndroidMdnsService, AndroidQuickControl,
-    AndroidScreenFrame, AndroidSystemImage, AndroidUiSnapshot, BootedSimulator, DeviceFileEntry, LogcatLine,
+    AndroidAvd, AndroidDebugProcess, AndroidDevice, AndroidDeviceProps, AndroidLiveInput, AndroidMdnsService,
+    AndroidQuickControl, AndroidScreenFrame, AndroidSystemImage, AndroidUiSnapshot, BootedSimulator, DeviceFileEntry,
+    LogcatLine,
 };
 use ide_command::desktop_command;
 use ide_core::ipc_path::IpcPath;
@@ -370,11 +371,13 @@ pub async fn android_screen_mirror(
     request: RequestId,
     serial: String,
     max_dim: Option<u32>,
+    prefer_h264: Option<bool>,
     on_frame: Channel<AndroidScreenFrame>,
 ) -> IdeResult<()> {
     let cancel = state.begin_request(request);
+    let use_h264 = prefer_h264.unwrap_or(true);
     let result = blocking(move || {
-        ide_android::stream_device_screen(&serial, max_dim, &cancel, None, &mut |frame| {
+        ide_android::stream_device_screen(&serial, max_dim, use_h264, &cancel, None, &mut |frame| {
             let _ = on_frame.send(frame);
         })
     })
@@ -407,6 +410,15 @@ pub async fn android_ui_input_text(serial: String, text: String) -> IdeResult<()
     blocking(move || ide_android::adb_ui_input_text(&serial, &text, None)).await
 }
 
+/// Streams a low-latency touch, scroll, key, or text input event to `serial` via the persistent
+/// `InputAgent` daemon. Returns `true` if delivered directly, or `false` if unavailable.
+#[desktop_command(trust = trusted)]
+#[tauri::command]
+#[specta::specta]
+pub async fn android_live_input(serial: String, input: AndroidLiveInput) -> IdeResult<bool> {
+    blocking(move || ide_android::send_live_input(&serial, input, None)).await
+}
+
 ide_command::desktop_domain!(
     android_adb_connect,
     android_adb_disconnect,
@@ -433,6 +445,7 @@ ide_command::desktop_domain!(
     android_dump_heap,
     android_emulator_stop,
     android_forward_jdwp,
+    android_live_input,
     android_logcat,
     android_mdns_services,
     android_process_map,

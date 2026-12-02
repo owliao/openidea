@@ -1,7 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { classifyPointerGesture, mapClientPointToDevice, mapKeyboardKeyToAndroid } from "./DeviceLivePreview";
+import type { AndroidLiveInput } from "@/platform/ipc";
+import {
+  classifyPointerGesture,
+  createLiveInputQueue,
+  decodeBase64ToBytes,
+  fitDisplaySize,
+  mapClientPointToDevice,
+  mapKeyboardKeyToAndroid,
+  syncOrientationDimensions,
+  wheelEventToAndroidScroll,
+} from "./DeviceLivePreview";
 
-describe("DeviceLivePreview interaction helpers", () => {
+describe("DeviceLivePreview interaction and rendering helpers", () => {
   it("maps client coordinates proportionally to native device pixels", () => {
     const pt = mapClientPointToDevice(150, 250, { left: 100, top: 50, width: 200, height: 400 }, 1080, 2400);
     expect(pt).toEqual({ x: 270, y: 1200 });
@@ -43,5 +53,61 @@ describe("DeviceLivePreview interaction helpers", () => {
     expect(mapKeyboardKeyToAndroid("Escape", false)).toEqual({ kind: "key", keycode: 4 });
     expect(mapKeyboardKeyToAndroid("a", false)).toEqual({ kind: "text", text: "a" });
     expect(mapKeyboardKeyToAndroid("c", true)).toBeNull();
+  });
+
+  it("decodes base64 payloads into exact byte arrays", () => {
+    const bytes = decodeBase64ToBytes("AQID/w==");
+    expect(Array.from(bytes)).toEqual([1, 2, 3, 255]);
+  });
+
+  it("fits viewport size preserving exact aspect ratio and syncs orientation", () => {
+    expect(fitDisplaySize(400, 800, 1080, 2400)).toEqual({ width: 360, height: 800, zoomPct: 33 });
+    expect(fitDisplaySize(300, 900, 1080, 2400)).toEqual({ width: 300, height: 666, zoomPct: 28 });
+    expect(fitDisplaySize(0, 800, 1080, 2400)).toBeNull();
+
+    expect(syncOrientationDimensions(1080, 2400, 960, 432)).toEqual({ width: 2400, height: 1080 });
+    expect(syncOrientationDimensions(1080, 2400, 432, 960)).toEqual({ width: 1080, height: 2400 });
+  });
+
+  it("coalesces queued touchMove and scroll events while preserving strict FIFO touchDown/touchUp order", async () => {
+    const sent: AndroidLiveInput[] = [];
+    const resolvers: Array<() => void> = [];
+    const q = createLiveInputQueue(
+      (ev) =>
+        new Promise<boolean>((resolve) => {
+          sent.push(ev);
+          resolvers.push(() => resolve(true));
+        }),
+    );
+
+    q.enqueue({ kind: "touchDown", x: 10, y: 20 });
+    q.enqueue({ kind: "touchMove", x: 15, y: 25 });
+    q.enqueue({ kind: "touchMove", x: 30, y: 40 });
+    q.enqueue({ kind: "touchMove", x: 50, y: 60 });
+    q.enqueue({ kind: "touchUp", x: 50, y: 60 });
+
+    // Only touchDown is in flight initially.
+    expect(sent).toEqual([{ kind: "touchDown", x: 10, y: 20 }]);
+
+    // Resolve each in-flight send sequentially; intermediate moves collapsed to (50, 60).
+    const flushMicrotasks = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+    resolvers.shift()?.();
+    await flushMicrotasks();
+    resolvers.shift()?.();
+    await flushMicrotasks();
+    resolvers.shift()?.();
+    await flushMicrotasks();
+
+    expect(sent).toEqual([
+      { kind: "touchDown", x: 10, y: 20 },
+      { kind: "touchMove", x: 50, y: 60 },
+      { kind: "touchUp", x: 50, y: 60 },
+    ]);
+  });
+
+  it("converts DOM wheel deltas into Android AXIS_VSCROLL / AXIS_HSCROLL units", () => {
+    expect(wheelEventToAndroidScroll(0, 80, 0)).toEqual({ vscroll: -2, hscroll: 0 });
+    expect(wheelEventToAndroidScroll(40, -120, 0)).toEqual({ vscroll: 3, hscroll: 1 });
+    expect(wheelEventToAndroidScroll(0, 10000, 0)).toEqual({ vscroll: -12, hscroll: 0 });
   });
 });

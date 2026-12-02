@@ -105,6 +105,13 @@ pub fn adb_dump_ui_tree(serial: &str, sdk_root: Option<&Path>) -> IdeResult<Opti
 
 /// Sends a touch tap at `(x, y)` pixels on `serial`.
 pub fn adb_ui_tap(serial: &str, x: i32, y: i32, sdk_root: Option<&Path>) -> IdeResult<()> {
+    if sdk_root.is_none()
+        && let Ok(Some(out)) = crate::mirror::adb_exec_fast_text(serial, &format!("input tap {x} {y}"), INSPECT_TIMEOUT)
+        && out.trim().is_empty()
+    {
+        crate::notify_mirror_activity(serial);
+        return Ok(());
+    }
     let adb = resolve_adb(sdk_root)?;
     let (xs, ys) = (x.to_string(), y.to_string());
     let mut cmd = Command::new(adb);
@@ -128,6 +135,17 @@ pub fn adb_ui_swipe(
     duration_ms: u32,
     sdk_root: Option<&Path>,
 ) -> IdeResult<()> {
+    if sdk_root.is_none()
+        && let Ok(Some(out)) = crate::mirror::adb_exec_fast_text(
+            serial,
+            &format!("input swipe {x1} {y1} {x2} {y2} {duration_ms}"),
+            INSPECT_TIMEOUT,
+        )
+        && out.trim().is_empty()
+    {
+        crate::notify_mirror_activity(serial);
+        return Ok(());
+    }
     let adb = resolve_adb(sdk_root)?;
     let (a, b, c, d, ms) = (x1.to_string(), y1.to_string(), x2.to_string(), y2.to_string(), duration_ms.to_string());
     let mut cmd = Command::new(adb);

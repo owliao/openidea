@@ -176,6 +176,17 @@ pub fn adb_quick_control(serial: &str, control: AndroidQuickControl, sdk_root: O
             let _ = process::run(poke, ADB_QUICK, None);
         }
         AndroidQuickControl::KeyEvent { keycode } => {
+            if sdk_root.is_none() && crate::input_session::try_send_keyevent_fast(serial, keycode) {
+                return Ok(());
+            }
+            if sdk_root.is_none()
+                && let Ok(Some(out)) =
+                    crate::mirror::adb_exec_fast_text(serial, &format!("input keyevent {keycode}"), ADB_QUICK)
+                && out.trim().is_empty()
+            {
+                crate::notify_mirror_activity(serial);
+                return Ok(());
+            }
             let code = keycode.to_string();
             let mut cmd = Command::new(&adb);
             cmd.args(["-s", serial, "shell", "input", "keyevent", &code]);
@@ -207,6 +218,8 @@ pub fn adb_quick_control(serial: &str, control: AndroidQuickControl, sdk_root: O
             if !out.success {
                 return Err(IdeError::unavailable(format!("Failed to rotate screen: {}", out.stderr.trim())));
             }
+            crate::notify_mirror_reset(serial);
+            return Ok(());
         }
     }
     crate::notify_mirror_activity(serial);

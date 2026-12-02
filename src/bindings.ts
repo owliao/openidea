@@ -320,6 +320,11 @@ export const commands = {
 	/**  Reads an existing Android Lint XML report (`lint-results-<variant>.xml`) without running Gradle. */
 	androidLintReport: (module: string, variant: string) => typedError<AndroidLintIssue[], IdeError>(__TAURI_INVOKE("android_lint_report", { module, variant })),
 	/**
+	 *  Streams a low-latency touch, scroll, key, or text input event to `serial` via the persistent
+	 *  `InputAgent` daemon. Returns `true` if delivered directly, or `false` if unavailable.
+	 */
+	androidLiveInput: (serial: string, input: AndroidLiveInput) => typedError<boolean, IdeError>(__TAURI_INVOKE("android_live_input", { serial, input })),
+	/**
 	 *  Follows `serial`'s log until the request is cancelled, in batches of lines.
 	 *  `clear` empties the device's buffers first.
 	 */
@@ -342,7 +347,7 @@ export const commands = {
 	/**  Runs Gradle Android Lint (`:<module>:lint<Variant>`) and returns parsed diagnostics. */
 	androidRunLint: (module: string, variant: string) => typedError<AndroidLintIssue[], IdeError>(__TAURI_INVOKE("android_run_lint", { module, variant })),
 	/**  Streams live screen frames from `serial` until `request` is cancelled. */
-	androidScreenMirror: (request: RequestId, serial: string, maxDim: number | null, onFrame: Channel<AndroidScreenFrame>) => typedError<null, IdeError>(__TAURI_INVOKE("android_screen_mirror", { request, serial, maxDim, onFrame })),
+	androidScreenMirror: (request: RequestId, serial: string, maxDim: number | null, preferH264: boolean | null, onFrame: Channel<AndroidScreenFrame>) => typedError<null, IdeError>(__TAURI_INVOKE("android_screen_mirror", { request, serial, maxDim, preferH264, onFrame })),
 	/**  Captures a PNG screenshot from `serial` and returns the saved file path. */
 	androidScreencap: (serial: string) => typedError<IpcPath, IdeError>(__TAURI_INVOKE("android_screencap", { serial })),
 	/**  Starts recording `serial`'s screen to a temporary device `.mp4`. */
@@ -4434,6 +4439,13 @@ export type AndroidDeviceProps = {
 	avdName: string | null,
 };
 
+/**  Encoding format of a live screen mirror frame. */
+export type AndroidFrameCodec = 
+/**  Lossless PNG still image (initial snapshot or fallback stream). */
+"png" | 
+/**  Length-prefixed AVCC H.264 access unit for WebCodecs `VideoDecoder`. */
+"h264Avcc";
+
 /**  A single issue reported by Android Lint (`lint-results-<variant>.xml`). */
 export type AndroidLintIssue = {
 	id: string,
@@ -4448,6 +4460,9 @@ export type AndroidLintIssue = {
 	/**  0-based column number. */
 	col: number,
 };
+
+/**  Low-latency interactive input event delivered from the Live Preview viewport to Android. */
+export type AndroidLiveInput = { kind: "touchDown"; x: number; y: number } | { kind: "touchMove"; x: number; y: number } | { kind: "touchUp"; x: number; y: number } | { kind: "touchCancel"; x: number; y: number } | { kind: "scroll"; x: number; y: number; vscroll: number | null; hscroll: number | null } | { kind: "keyEvent"; keycode: number } | { kind: "text"; text: string };
 
 /**  One discovered ADB wireless mDNS service (`adb mdns services`). */
 export type AndroidMdnsService = {
@@ -4523,17 +4538,27 @@ export type AndroidResourceEntry = {
 	col: number,
 };
 
-/**  One captured screen frame delivered to the live preview viewport. */
+/**  One captured screen frame or encoded H.264 access unit delivered to the live preview viewport. */
 export type AndroidScreenFrame = {
-	/**  Standard base64-encoded PNG bytes (without `data:` prefix). */
-	pngBase64: string,
+	/**  Payload codec (`png` or `h264Avcc`). */
+	codec: AndroidFrameCodec,
+	/**  Standard base64-encoded payload bytes (PNG bytes or 4-byte length-prefixed AVCC NALs). */
+	dataBase64: string,
+	/**  True for H.264 IDR keyframes and all PNG frames. */
+	isKeyframe: boolean,
+	/**  WebCodecs AVC codec string (e.g. `avc1.42C01F`), present on H.264 keyframes. */
+	h264Codec: string | null,
+	/**  Base64-encoded ISO-BMFF `avcC` decoder config record, present on H.264 keyframes. */
+	h264ConfigBase64: string | null,
+	/**  Monotonic microsecond timestamp since stream start (for `EncodedVideoChunk`). */
+	timestampUs: number,
 	/**  Native device width in pixels (used to map pointer events back to exact device coords). */
 	deviceWidth: number,
 	/**  Native device height in pixels. */
 	deviceHeight: number,
-	/**  Encoded preview image width in pixels. */
+	/**  Encoded preview image/video width in pixels. */
 	previewWidth: number,
-	/**  Encoded preview image height in pixels. */
+	/**  Encoded preview image/video height in pixels. */
 	previewHeight: number,
 	/**  Monotonically increasing frame counter. */
 	seq: number,
