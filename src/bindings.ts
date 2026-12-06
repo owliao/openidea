@@ -4462,7 +4462,7 @@ export type AndroidLintIssue = {
 };
 
 /**  Low-latency interactive input event delivered from the Live Preview viewport to Android. */
-export type AndroidLiveInput = { kind: "touchDown"; x: number; y: number } | { kind: "touchMove"; x: number; y: number } | { kind: "touchUp"; x: number; y: number } | { kind: "touchCancel"; x: number; y: number } | { kind: "scroll"; x: number; y: number; vscroll: number | null; hscroll: number | null } | { kind: "keyEvent"; keycode: number } | { kind: "text"; text: string };
+export type AndroidLiveInput = { kind: "touchDown"; x: number; y: number } | { kind: "touchMove"; x: number; y: number } | { kind: "touchUp"; x: number; y: number } | { kind: "touchCancel"; x: number; y: number } | { kind: "pinchDown"; x1: number; y1: number; x2: number; y2: number } | { kind: "pinchMove"; x1: number; y1: number; x2: number; y2: number } | { kind: "pinchUp"; x1: number; y1: number; x2: number; y2: number } | { kind: "pinchCancel"; x1: number; y1: number; x2: number; y2: number } | { kind: "scroll"; x: number; y: number; vscroll: number | null; hscroll: number | null } | { kind: "keyEvent"; keycode: number; meta_state: number | null } | { kind: "text"; text: string };
 
 /**  One discovered ADB wireless mDNS service (`adb mdns services`). */
 export type AndroidMdnsService = {

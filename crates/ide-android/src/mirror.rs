@@ -49,6 +49,11 @@ const H264_READ_TIMEOUT: Duration = Duration::from_millis(16);
 /// If H.264 already sent SPS/PPS on a static screen, wait at most this long after user input
 /// before treating a silent encoder (e.g. broken emulator OMX) as stalled and falling back.
 const H264_POST_ACTIVITY_TIMEOUT: Duration = Duration::from_millis(1600);
+/// Minimum interval between lightweight display-orientation checks triggered by user activity.
+const ORIENTATION_CHECK_INTERVAL: Duration = Duration::from_secs(2);
+/// Wait briefly after user activity so app-initiated rotation finishes before querying `cur=WxH`.
+const ORIENTATION_CHECK_SETTLE: Duration = Duration::from_millis(450);
+const SCREENRECORD_PID_PREFIX: &[u8] = b"OPENIDEA_SR_PID=";
 /// Overall timeout for a single `screencap` capture over ADB socket.
 const SCREENCAP_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -850,6 +855,43 @@ enum H264RunOutcome {
     Fallback,
 }
 
+/// Ensures our mirror's own `screenrecord` PID is cleanly terminated on stop/pause/rotation so
+/// MediaCodec encoder slots are never leaked on static screens (without touching user MP4 records).
+struct ScreenrecordPidGuard<'a> {
+    serial: &'a str,
+    pid: Option<u32>,
+}
+
+impl Drop for ScreenrecordPidGuard<'_> {
+    fn drop(&mut self) {
+        if let Some(pid) = self.pid {
+            let _ =
+                adb_exec_fast_text(self.serial, &format!("kill -INT {pid} 2>/dev/null"), Duration::from_millis(600));
+        }
+    }
+}
+
+/// Extracts an optional `OPENIDEA_SR_PID=<pid>\n` header printed before the raw Annex-B stream.
+/// Returns `Some((pid, consumed_bytes))` once resolved, or `None` if more bytes are needed.
+fn extract_screenrecord_pid(buf: &[u8]) -> Option<(Option<u32>, usize)> {
+    if buf.len() >= 4 && (&buf[0..4] == b"\x00\x00\x00\x01" || &buf[0..3] == b"\x00\x00\x01") {
+        return Some((None, 0));
+    }
+    if buf.starts_with(SCREENRECORD_PID_PREFIX) {
+        if let Some(nl) = buf.iter().position(|&b| b == b'\n') {
+            let pid_str = std::str::from_utf8(&buf[SCREENRECORD_PID_PREFIX.len()..nl]).ok()?.trim();
+            let pid = pid_str.parse::<u32>().ok().filter(|&p| p > 0);
+            return Some((pid, nl + 1));
+        }
+        return if buf.len() > 64 { Some((None, 0)) } else { None };
+    }
+    // Wait only while `buf` is still a prefix of `SCREENRECORD_PID_PREFIX`.
+    if buf.len() < SCREENRECORD_PID_PREFIX.len() && SCREENRECORD_PID_PREFIX.starts_with(buf) {
+        return None;
+    }
+    Some((None, 0))
+}
+
 fn run_h264_session(
     adb: &Path,
     serial: &str,
@@ -864,13 +906,19 @@ fn run_h264_session(
     };
     let (enc_w, enc_h) = h264_target_dimensions(dev_w, dev_h, max_dim);
     let bitrate = h264_bitrate_for_dim(enc_w.max(enc_h));
-    let service = format!("exec:screenrecord --output-format=h264 --bit-rate {bitrate} --size {enc_w}x{enc_h} -");
+    // `exec screenrecord` replaces the `sh` process with `screenrecord`, preserving `$$` as its PID.
+    let service = format!(
+        "exec:sh -c 'echo OPENIDEA_SR_PID=$$; exec screenrecord --output-format=h264 --bit-rate {bitrate} --size {enc_w}x{enc_h} -'"
+    );
 
     let mut stream = match adb_open_service(serial, &service, H264_READ_TIMEOUT) {
         Ok(s) => s,
         Err(_) => return H264RunOutcome::Fallback,
     };
 
+    let mut pid_guard = ScreenrecordPidGuard { serial, pid: None };
+    let mut pid_header_buf = Vec::with_capacity(64);
+    let mut pid_header_done = false;
     let mut assembler = H264StreamAssembler::new();
     let mut read_buf = [0u8; 65536];
     let mut units = Vec::with_capacity(8);
@@ -879,19 +927,45 @@ fn run_h264_session(
     let mut sent_initial_snapshot = false;
     let seen_reset = current_reset_gen(serial);
     let seen_activity_at_start = current_activity_gen(serial);
+    let mut last_activity_gen = seen_activity_at_start;
     let mut first_activity_at: Option<Instant> = None;
+    let mut pending_orient_check_at: Option<Instant> = None;
+    let mut last_orient_check = Instant::now();
 
     while !cancel.is_cancelled() {
         let now_reset = current_reset_gen(serial);
         if now_reset != seen_reset {
             // Brief settle so Android finishes applying the rotation before querying `cur=WxH`.
+            drop(pid_guard);
             let _ = wait_with_wake(serial, current_activity_gen(serial), Duration::from_millis(220), cancel);
             return if cancel.is_cancelled() { H264RunOutcome::Cancelled } else { H264RunOutcome::Restart };
+        }
+
+        // Detect app-triggered or physical portrait <-> landscape changes after user interaction.
+        let now_act = current_activity_gen(serial);
+        if now_act != last_activity_gen {
+            last_activity_gen = now_act;
+            if emitted_h264_frames > 0 && last_orient_check.elapsed() >= ORIENTATION_CHECK_INTERVAL {
+                pending_orient_check_at = Some(Instant::now() + ORIENTATION_CHECK_SETTLE);
+            }
+        }
+        if let Some(check_at) = pending_orient_check_at
+            && Instant::now() >= check_at
+        {
+            pending_orient_check_at = None;
+            last_orient_check = Instant::now();
+            if let Some((cur_w, cur_h)) = query_device_dimensions(adb, serial)
+                && (cur_w > cur_h) != (dev_w > dev_h)
+            {
+                return H264RunOutcome::Restart;
+            }
         }
 
         units.clear();
         match stream.read(&mut read_buf) {
             Ok(0) => {
+                // Process already exited naturally; no kill needed.
+                pid_guard.pid = None;
                 assembler.flush_idle(&mut units);
                 for unit in units.drain(..) {
                     emit_h264_unit(unit, dev_w, dev_h, enc_w, enc_h, started_at, seq, on_frame);
@@ -904,7 +978,20 @@ fn run_h264_session(
                 return H264RunOutcome::Fallback;
             }
             Ok(n) => {
-                assembler.push_bytes(&read_buf[..n], &mut units);
+                let chunk = &read_buf[..n];
+                if !pid_header_done {
+                    pid_header_buf.extend_from_slice(chunk);
+                    if let Some((pid, consumed)) = extract_screenrecord_pid(&pid_header_buf) {
+                        pid_guard.pid = pid;
+                        pid_header_done = true;
+                        if consumed < pid_header_buf.len() {
+                            assembler.push_bytes(&pid_header_buf[consumed..], &mut units);
+                        }
+                        pid_header_buf.clear();
+                    }
+                } else {
+                    assembler.push_bytes(chunk, &mut units);
+                }
             }
             Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted) => {
                 assembler.flush_idle(&mut units);
@@ -1176,10 +1263,11 @@ pub fn stream_device_screen(
                         if quick_restarts >= 2 {
                             break;
                         }
+                        let _ =
+                            wait_with_wake(serial, current_activity_gen(serial), Duration::from_millis(120), cancel);
                     } else {
                         quick_restarts = 0;
                     }
-                    let _ = wait_with_wake(serial, current_activity_gen(serial), Duration::from_millis(120), cancel);
                 }
                 H264RunOutcome::Fallback => break,
             }
@@ -1306,5 +1394,12 @@ mod tests {
         expected_p.extend_from_slice(&(p_slice_2.len() as u32).to_be_bytes());
         expected_p.extend_from_slice(&p_slice_2);
         assert_eq!(out[1].avcc_payload, expected_p);
+    }
+
+    #[test]
+    fn extracts_optional_screenrecord_pid_prefix_before_annexb_stream() {
+        assert_eq!(extract_screenrecord_pid(b"OPENIDEA_SR_"), None);
+        assert_eq!(extract_screenrecord_pid(b"OPENIDEA_SR_PID=4219\n\x00\x00\x00\x01"), Some((Some(4219), 21)));
+        assert_eq!(extract_screenrecord_pid(b"\x00\x00\x00\x01\x67"), Some((None, 0)));
     }
 }

@@ -21,7 +21,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 const INPUT_AGENT_DEX: &[u8] = include_bytes!("../../../java/android-input/openidea-android-input.dex");
-const REMOTE_DEX_PATH: &str = "/data/local/tmp/openidea-input-v1.dex";
+const REMOTE_DEX_PATH: &str = "/data/local/tmp/openidea-input-v2.dex";
 const AGENT_MAIN_CLASS: &str = "ai.openidea.android.InputAgent";
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(4);
 const DEPLOY_TIMEOUT: Duration = Duration::from_secs(10);
@@ -35,8 +35,12 @@ pub enum AndroidLiveInput {
     TouchMove { x: i32, y: i32 },
     TouchUp { x: i32, y: i32 },
     TouchCancel { x: i32, y: i32 },
+    PinchDown { x1: i32, y1: i32, x2: i32, y2: i32 },
+    PinchMove { x1: i32, y1: i32, x2: i32, y2: i32 },
+    PinchUp { x1: i32, y1: i32, x2: i32, y2: i32 },
+    PinchCancel { x1: i32, y1: i32, x2: i32, y2: i32 },
     Scroll { x: i32, y: i32, vscroll: f32, hscroll: f32 },
-    KeyEvent { keycode: u32 },
+    KeyEvent { keycode: u32, meta_state: Option<u32> },
     Text { text: String },
 }
 
@@ -46,6 +50,10 @@ fn format_input_line(input: &AndroidLiveInput) -> Option<String> {
         AndroidLiveInput::TouchMove { x, y } => Some(format!("m {x} {y}\n")),
         AndroidLiveInput::TouchUp { x, y } => Some(format!("u {x} {y}\n")),
         AndroidLiveInput::TouchCancel { x, y } => Some(format!("c {x} {y}\n")),
+        AndroidLiveInput::PinchDown { x1, y1, x2, y2 } => Some(format!("p d {x1} {y1} {x2} {y2}\n")),
+        AndroidLiveInput::PinchMove { x1, y1, x2, y2 } => Some(format!("p m {x1} {y1} {x2} {y2}\n")),
+        AndroidLiveInput::PinchUp { x1, y1, x2, y2 } => Some(format!("p u {x1} {y1} {x2} {y2}\n")),
+        AndroidLiveInput::PinchCancel { x1, y1, x2, y2 } => Some(format!("p c {x1} {y1} {x2} {y2}\n")),
         AndroidLiveInput::Scroll { x, y, vscroll, hscroll } => {
             let v = if vscroll.is_finite() { vscroll.clamp(-32.0, 32.0) } else { 0.0 };
             let h = if hscroll.is_finite() { hscroll.clamp(-32.0, 32.0) } else { 0.0 };
@@ -54,7 +62,10 @@ fn format_input_line(input: &AndroidLiveInput) -> Option<String> {
             }
             Some(format!("w {x} {y} {v:.3} {h:.3}\n"))
         }
-        AndroidLiveInput::KeyEvent { keycode } => Some(format!("k {keycode}\n")),
+        AndroidLiveInput::KeyEvent { keycode, meta_state } => match meta_state.unwrap_or(0) {
+            0 => Some(format!("k {keycode}\n")),
+            meta => Some(format!("k {keycode} {meta}\n")),
+        },
         AndroidLiveInput::Text { text } => {
             let clean: String = text.chars().filter(|c| !c.is_control()).collect();
             if clean.is_empty() { None } else { Some(format!("t {clean}\n")) }
@@ -321,7 +332,13 @@ pub fn send_live_input(serial: &str, input: AndroidLiveInput, sdk_root: Option<&
     }
 
     // Avoid blocking a high-frequency move/cancel event on connection setup if not yet ready.
-    if matches!(input, AndroidLiveInput::TouchMove { .. } | AndroidLiveInput::TouchCancel { .. }) {
+    if matches!(
+        input,
+        AndroidLiveInput::TouchMove { .. }
+            | AndroidLiveInput::TouchCancel { .. }
+            | AndroidLiveInput::PinchMove { .. }
+            | AndroidLiveInput::PinchCancel { .. }
+    ) {
         return Ok(false);
     }
 
@@ -344,6 +361,18 @@ mod tests {
         assert_eq!(format_input_line(&AndroidLiveInput::TouchUp { x: 125, y: 360 }).as_deref(), Some("u 125 360\n"));
         assert_eq!(format_input_line(&AndroidLiveInput::TouchCancel { x: 0, y: 0 }).as_deref(), Some("c 0 0\n"));
         assert_eq!(
+            format_input_line(&AndroidLiveInput::PinchDown { x1: 200, y1: 400, x2: 800, y2: 1200 }).as_deref(),
+            Some("p d 200 400 800 1200\n"),
+        );
+        assert_eq!(
+            format_input_line(&AndroidLiveInput::PinchMove { x1: 150, y1: 350, x2: 850, y2: 1250 }).as_deref(),
+            Some("p m 150 350 850 1250\n"),
+        );
+        assert_eq!(
+            format_input_line(&AndroidLiveInput::PinchUp { x1: 150, y1: 350, x2: 850, y2: 1250 }).as_deref(),
+            Some("p u 150 350 850 1250\n"),
+        );
+        assert_eq!(
             format_input_line(&AndroidLiveInput::Scroll { x: 500, y: 800, vscroll: -2.5, hscroll: 0.0 }).as_deref(),
             Some("w 500 800 -2.500 0.000\n"),
         );
@@ -351,10 +380,17 @@ mod tests {
             format_input_line(&AndroidLiveInput::Scroll { x: 500, y: 800, vscroll: f32::NAN, hscroll: 0.0 }),
             None,
         );
-        assert_eq!(format_input_line(&AndroidLiveInput::KeyEvent { keycode: 4 }).as_deref(), Some("k 4\n"));
         assert_eq!(
-            format_input_line(&AndroidLiveInput::Text { text: "hi\nworld".to_owned() }).as_deref(),
-            Some("t hiworld\n"),
+            format_input_line(&AndroidLiveInput::KeyEvent { keycode: 4, meta_state: None }).as_deref(),
+            Some("k 4\n"),
+        );
+        assert_eq!(
+            format_input_line(&AndroidLiveInput::KeyEvent { keycode: 29, meta_state: Some(0x1000) }).as_deref(),
+            Some("k 29 4096\n"),
+        );
+        assert_eq!(
+            format_input_line(&AndroidLiveInput::Text { text: "hi\n你好".to_owned() }).as_deref(),
+            Some("t hi你好\n"),
         );
         assert_eq!(format_input_line(&AndroidLiveInput::Text { text: "\r\n".to_owned() }), None);
     }

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { AndroidLiveInput } from "@/platform/ipc";
 import {
   classifyPointerGesture,
+  computeSymmetricPinch,
   createLiveInputQueue,
   decodeBase64ToBytes,
   fitDisplaySize,
@@ -47,12 +48,17 @@ describe("DeviceLivePreview interaction and rendering helpers", () => {
     expect(swipe).toEqual({ kind: "swipe", x1: 500, y1: 1800, x2: 500, y2: 700, durationMs: 240 });
   });
 
-  it("maps keyboard input to Android keycodes or printable ASCII text", () => {
+  it("maps keyboard input, navigation keys, and modifier shortcuts", () => {
     expect(mapKeyboardKeyToAndroid("Backspace", false)).toEqual({ kind: "key", keycode: 67 });
+    expect(mapKeyboardKeyToAndroid("Delete", false)).toEqual({ kind: "key", keycode: 112 });
     expect(mapKeyboardKeyToAndroid("Enter", false)).toEqual({ kind: "key", keycode: 66 });
     expect(mapKeyboardKeyToAndroid("Escape", false)).toEqual({ kind: "key", keycode: 4 });
+    expect(mapKeyboardKeyToAndroid("Home", false)).toEqual({ kind: "key", keycode: 122 });
     expect(mapKeyboardKeyToAndroid("a", false)).toEqual({ kind: "text", text: "a" });
-    expect(mapKeyboardKeyToAndroid("c", true)).toBeNull();
+    expect(mapKeyboardKeyToAndroid("a", true)).toEqual({ kind: "key", keycode: 29, metaState: 0x1000 });
+    expect(mapKeyboardKeyToAndroid("c", true)).toEqual({ kind: "key", keycode: 31, metaState: 0x1000 });
+    expect(mapKeyboardKeyToAndroid("z", true, true)).toEqual({ kind: "key", keycode: 54, metaState: 0x1001 });
+    expect(mapKeyboardKeyToAndroid("v", true)).toBeNull();
   });
 
   it("decodes base64 payloads into exact byte arrays", () => {
@@ -69,7 +75,22 @@ describe("DeviceLivePreview interaction and rendering helpers", () => {
     expect(syncOrientationDimensions(1080, 2400, 432, 960)).toEqual({ width: 1080, height: 2400 });
   });
 
-  it("coalesces queued touchMove and scroll events while preserving strict FIFO touchDown/touchUp order", async () => {
+  it("computes symmetric pinch finger coordinates clamped to device bounds", () => {
+    expect(computeSymmetricPinch({ x: 300, y: 600 }, 1080, 2400)).toEqual({
+      x1: 300,
+      y1: 600,
+      x2: 780,
+      y2: 1800,
+    });
+    expect(computeSymmetricPinch({ x: -10, y: 2500 }, 1080, 2400)).toEqual({
+      x1: 0,
+      y1: 2400,
+      x2: 1080,
+      y2: 0,
+    });
+  });
+
+  it("coalesces queued touchMove and pinchMove events while preserving strict FIFO order", async () => {
     const sent: AndroidLiveInput[] = [];
     const resolvers: Array<() => void> = [];
     const q = createLiveInputQueue(
@@ -86,10 +107,8 @@ describe("DeviceLivePreview interaction and rendering helpers", () => {
     q.enqueue({ kind: "touchMove", x: 50, y: 60 });
     q.enqueue({ kind: "touchUp", x: 50, y: 60 });
 
-    // Only touchDown is in flight initially.
     expect(sent).toEqual([{ kind: "touchDown", x: 10, y: 20 }]);
 
-    // Resolve each in-flight send sequentially; intermediate moves collapsed to (50, 60).
     const flushMicrotasks = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
     resolvers.shift()?.();
     await flushMicrotasks();

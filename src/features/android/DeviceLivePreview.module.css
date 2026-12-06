@@ -159,6 +159,19 @@
   opacity: 0.85;
 }
 
+.pinchDot {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  margin-left: -9px;
+  margin-top: -9px;
+  border-radius: 50%;
+  border: 2px solid var(--accent);
+  background: var(--bg-selected);
+  pointer-events: none;
+  opacity: 0.85;
+}
+
 .zoomBadge {
   position: absolute;
   right: 10px;

@@ -3,9 +3,9 @@
  * (Android Studio "Running Devices"-style mirror): decodes hardware-encoded H.264 streams via
  * WebCodecs `VideoDecoder` directly onto a `<canvas>` with zero per-frame React re-renders (and
  * seamlessly falls back to off-main-thread `createImageBitmap` PNG decoding when needed), streams
- * real-time touch down/move/up, mouse-wheel scroll, and keyboard input through a persistent
- * sub-millisecond Android InputAgent (with automatic `adb shell input` fallback), and provides
- * hardware buttons (Power, Volume, Rotate, Back, Home, Recents, Screenshot, Record).
+ * real-time touch down/move/up, 2-finger pinch-to-zoom (Alt+drag or trackpad pinch), native
+ * mouse-wheel scroll, clipboard paste, right-click Back, and keyboard/shortcut input through a
+ * persistent sub-millisecond Android InputAgent (with automatic `adb shell input` fallback).
  */
 import { useEffect, useRef, useState } from "react";
 import clsx from "clsx";
@@ -26,15 +26,28 @@ import { deviceLabel } from "@/workbench/androidDevices";
 import { editorService, notifications } from "@/workbench/contributions";
 import styles from "./DeviceLivePreview.module.css";
 
-const MAX_PREVIEW_DIM = 960;
+const QUALITY_PRESETS = [640, 960, 1280] as const;
+type QualityDim = (typeof QUALITY_PRESETS)[number];
+
 const TAP_SLOP_PX = 10;
 const LONG_PRESS_MS = 400;
 const WHEEL_FALLBACK_THROTTLE_MS = 200;
+const TRACKPAD_PINCH_IDLE_MS = 160;
 const STAGE_PADDING_PX = 20;
+
+const META_SHIFT_ON = 0x0001;
+const META_CTRL_ON = 0x1000;
 
 export interface DevicePoint {
   x: number;
   y: number;
+}
+
+export interface PinchPair {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
 }
 
 export interface FittedViewport {
@@ -47,7 +60,10 @@ export type PointerGesture =
   | { kind: "tap"; x: number; y: number }
   | { kind: "swipe"; x1: number; y1: number; x2: number; y2: number; durationMs: number };
 
-export type MappedKeyAction = { kind: "key"; keycode: number } | { kind: "text"; text: string } | null;
+export type MappedKeyAction =
+  | { kind: "key"; keycode: number; metaState?: number }
+  | { kind: "text"; text: string }
+  | null;
 
 export interface LiveInputQueueItem {
   event: AndroidLiveInput;
@@ -60,11 +76,12 @@ export interface LiveInputQueue {
 }
 
 /**
- * Strict-FIFO coalescing queue for real-time touch/scroll/key events:
- * - Only one IPC call is in flight at a time so `touchUp` can never overtake a prior `touchMove`.
- * - Queued `touchMove` events collapse to the latest pointer position (preventing backlog during
- *   high-frequency drags), and queued `scroll` deltas accumulate smoothly.
- * - `touchDown`, `touchUp`, `touchCancel`, `keyEvent`, and `text` are never dropped.
+ * Strict-FIFO coalescing queue for real-time touch/pinch/scroll/key events:
+ * - Only one IPC call is in flight at a time so `touchUp`/`pinchUp` can never overtake a move.
+ * - Queued `touchMove` and `pinchMove` collapse to the latest position; queued `scroll` deltas
+ *   accumulate smoothly.
+ * - `touchDown`, `touchUp`, `touchCancel`, `pinchDown`, `pinchUp`, `pinchCancel`, `keyEvent`,
+ *   and `text` are never dropped.
  */
 export function createLiveInputQueue(send: (event: AndroidLiveInput) => Promise<boolean>): LiveInputQueue {
   const queue: LiveInputQueueItem[] = [];
@@ -97,6 +114,8 @@ export function createLiveInputQueue(send: (event: AndroidLiveInput) => Promise<
       const tail = queue[queue.length - 1];
       if (event.kind === "touchMove" && tail?.event.kind === "touchMove") {
         queue[queue.length - 1] = { event, onResult };
+      } else if (event.kind === "pinchMove" && tail?.event.kind === "pinchMove") {
+        queue[queue.length - 1] = { event, onResult };
       } else if (event.kind === "scroll" && tail?.event.kind === "scroll") {
         queue[queue.length - 1] = {
           event: {
@@ -117,6 +136,18 @@ export function createLiveInputQueue(send: (event: AndroidLiveInput) => Promise<
       clearedGen += 1;
       queue.length = 0;
     },
+  };
+}
+
+/** Computes symmetric 2-finger pinch coordinates mirrored across the device screen center. */
+export function computeSymmetricPinch(cursor: DevicePoint, deviceW: number, deviceH: number): PinchPair {
+  const clampX = (v: number) => Math.max(0, Math.min(deviceW, Math.round(v)));
+  const clampY = (v: number) => Math.max(0, Math.min(deviceH, Math.round(v)));
+  return {
+    x1: clampX(cursor.x),
+    y1: clampY(cursor.y),
+    x2: clampX(deviceW - cursor.x),
+    y2: clampY(deviceH - cursor.y),
   };
 }
 
@@ -238,18 +269,42 @@ export function classifyPointerGesture(
   };
 }
 
-/** Maps a DOM KeyboardEvent key into an Android keycode or printable text input. */
-export function mapKeyboardKeyToAndroid(key: string, ctrlOrMeta: boolean): MappedKeyAction {
-  if (ctrlOrMeta) return null;
+/** Maps a DOM KeyboardEvent key into an Android keycode, modifier shortcut, or printable text. */
+export function mapKeyboardKeyToAndroid(key: string, ctrlOrMeta: boolean, shiftKey = false): MappedKeyAction {
+  if (ctrlOrMeta) {
+    switch (key.toLowerCase()) {
+      case "a":
+        return { kind: "key", keycode: 29, metaState: META_CTRL_ON };
+      case "c":
+        return { kind: "key", keycode: 31, metaState: META_CTRL_ON };
+      case "x":
+        return { kind: "key", keycode: 52, metaState: META_CTRL_ON };
+      case "z":
+        return { kind: "key", keycode: 54, metaState: shiftKey ? META_CTRL_ON | META_SHIFT_ON : META_CTRL_ON };
+      default:
+        // Leave Cmd/Ctrl+V unhandled here so the native `onPaste` event delivers clipboard text.
+        return null;
+    }
+  }
   switch (key) {
     case "Backspace":
       return { kind: "key", keycode: 67 };
+    case "Delete":
+      return { kind: "key", keycode: 112 };
     case "Enter":
       return { kind: "key", keycode: 66 };
     case "Escape":
       return { kind: "key", keycode: 4 };
     case "Tab":
       return { kind: "key", keycode: 61 };
+    case "Home":
+      return { kind: "key", keycode: 122 };
+    case "End":
+      return { kind: "key", keycode: 123 };
+    case "PageUp":
+      return { kind: "key", keycode: 92 };
+    case "PageDown":
+      return { kind: "key", keycode: 93 };
     case "ArrowUp":
       return { kind: "key", keycode: 19 };
     case "ArrowDown":
@@ -283,18 +338,34 @@ interface StreamMeta {
 
 interface ActivePointerState {
   pointerId: number;
+  mode: "touch" | "pinch";
   client: DevicePoint;
   device: DevicePoint;
   lastDevice: DevicePoint;
+  lastPinch: PinchPair | null;
   at: number;
   /** `null` while touchDown is in-flight, `true` when InputAgent accepted, `false` for fallback. */
   liveAccepted: boolean | null;
+}
+
+interface TrackpadPinchSession {
+  anchor: DevicePoint;
+  radius: number;
+  lastPair: PinchPair;
+  timer: ReturnType<typeof setTimeout>;
 }
 
 interface TapRipple {
   id: number;
   leftPct: number;
   topPct: number;
+}
+
+interface PinchIndicator {
+  p1LeftPct: number;
+  p1TopPct: number;
+  p2LeftPct: number;
+  p2TopPct: number;
 }
 
 function errorText(e: unknown): string {
@@ -313,6 +384,7 @@ export function DeviceLivePreview({
     (serial && onlineDevices.some((d) => d.serial === serial) ? serial : onlineDevices[0]?.serial) ?? null;
 
   const [paused, setPaused] = useState(false);
+  const [qualityDim, setQualityDim] = useState<QualityDim>(960);
   const [streamEpoch, setStreamEpoch] = useState(0);
   const [metaState, setMetaState] = useState<StreamMeta | null>(null);
   const [errorState, setErrorState] = useState<{ serial: string; message: string } | null>(null);
@@ -320,6 +392,7 @@ export function DeviceLivePreview({
   const [viewport, setViewport] = useState<FittedViewport | null>(null);
   const [fps, setFps] = useState<number | null>(null);
   const [ripple, setRipple] = useState<TapRipple | null>(null);
+  const [pinchDots, setPinchDots] = useState<PinchIndicator | null>(null);
 
   const stageRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -327,6 +400,7 @@ export function DeviceLivePreview({
   const h264FallbackSerialsRef = useRef<Set<string>>(new Set());
   const paintedFramesRef = useRef(0);
   const dragRef = useRef<ActivePointerState | null>(null);
+  const trackpadPinchRef = useRef<TrackpadPinchSession | null>(null);
   const wheelFallbackAtRef = useRef(0);
   const rippleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const inputQueueRef = useRef<{ serial: string; queue: LiveInputQueue } | null>(null);
@@ -569,7 +643,7 @@ export function DeviceLivePreview({
       }
     });
 
-    call(commands.androidScreenMirror(request, targetSerial, MAX_PREVIEW_DIM, preferH264, channel)).catch((e) => {
+    call(commands.androidScreenMirror(request, targetSerial, qualityDim, preferH264, channel)).catch((e) => {
       if (!active || isCancelled(e)) return;
       setErrorState({ serial: targetSerial, message: errorText(e) });
     });
@@ -603,7 +677,7 @@ export function DeviceLivePreview({
       }
       void commands.cancelRequest(request);
     };
-  }, [activeSerial, paused, streamEpoch]);
+  }, [activeSerial, paused, qualityDim, streamEpoch]);
 
   // One persistent ResizeObserver on `.stage` computes exact fitted `<canvas>` size and zoom %.
   const metaWidth = meta?.deviceWidth ?? 0;
@@ -629,6 +703,10 @@ export function DeviceLivePreview({
   useEffect(
     () => () => {
       if (rippleTimerRef.current) clearTimeout(rippleTimerRef.current);
+      if (trackpadPinchRef.current) {
+        clearTimeout(trackpadPinchRef.current.timer);
+        trackpadPinchRef.current = null;
+      }
     },
     [],
   );
@@ -642,21 +720,26 @@ export function DeviceLivePreview({
     entry.queue.enqueue(event, onResult);
   };
 
+  const sendKeyWithMeta = (keycode: number, metaState: number | null = null) => {
+    if (!activeSerial) return;
+    const targetSerial = activeSerial;
+    enqueueLiveInput({ kind: "keyEvent", keycode, meta_state: metaState }, (delivered) => {
+      if (delivered || metaState) return;
+      void call(commands.androidDeviceQuickControl(targetSerial, { kind: "keyEvent", keycode })).catch((e) => {
+        notifications().notify({
+          group: "android",
+          level: "error",
+          title: "Device control failed",
+          body: errorText(e),
+        });
+      });
+    });
+  };
+
   const sendControl = (control: AndroidQuickControl) => {
     if (!activeSerial) return;
     if (control.kind === "keyEvent") {
-      const targetSerial = activeSerial;
-      enqueueLiveInput({ kind: "keyEvent", keycode: control.keycode }, (delivered) => {
-        if (delivered) return;
-        void call(commands.androidDeviceQuickControl(targetSerial, control)).catch((e) => {
-          notifications().notify({
-            group: "android",
-            level: "error",
-            title: "Device control failed",
-            body: errorText(e),
-          });
-        });
-      });
+      sendKeyWithMeta(control.keycode, null);
       return;
     }
     void call(commands.androidDeviceQuickControl(activeSerial, control)).catch((e) => {
@@ -673,6 +756,13 @@ export function DeviceLivePreview({
     const next = (rotation + delta + 4) % 4;
     setRotation(next);
     sendControl({ kind: "rotate", rotation: next });
+  };
+
+  const handleCycleQuality = () => {
+    setQualityDim((cur) => {
+      const idx = QUALITY_PRESETS.indexOf(cur);
+      return QUALITY_PRESETS[(idx + 1) % QUALITY_PRESETS.length]!;
+    });
   };
 
   const handleScreenshot = () => {
@@ -703,6 +793,15 @@ export function DeviceLivePreview({
     rippleTimerRef.current = setTimeout(() => setRipple(null), 220);
   };
 
+  const showPinchIndicator = (pair: PinchPair, dims: { width: number; height: number }) => {
+    setPinchDots({
+      p1LeftPct: (pair.x1 / dims.width) * 100,
+      p1TopPct: (pair.y1 / dims.height) * 100,
+      p2LeftPct: (pair.x2 / dims.width) * 100,
+      p2TopPct: (pair.y2 / dims.height) * 100,
+    });
+  };
+
   const sendFallbackGesture = (
     targetSerial: string,
     start: ActivePointerState,
@@ -721,18 +820,53 @@ export function DeviceLivePreview({
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     const dims = deviceDimsRef.current;
-    if (e.button !== 0 || !activeSerial || !dims || !canvasRef.current) return;
+    if (!activeSerial || !dims || !canvasRef.current) return;
+    // Right-click -> Android Back; Middle-click -> Android Home.
+    if (e.button === 2) {
+      e.preventDefault();
+      sendKeyWithMeta(4);
+      return;
+    }
+    if (e.button === 1) {
+      e.preventDefault();
+      sendKeyWithMeta(3);
+      return;
+    }
+    if (e.button !== 0) return;
+
     const rect = canvasRef.current.getBoundingClientRect();
     const pt = mapClientPointToDevice(e.clientX, e.clientY, rect, dims.width, dims.height);
     if (!pt) return;
     e.currentTarget.setPointerCapture?.(e.pointerId);
     stageRef.current?.focus({ preventScroll: true });
 
+    if (e.altKey) {
+      const pair = computeSymmetricPinch(pt, dims.width, dims.height);
+      const state: ActivePointerState = {
+        pointerId: e.pointerId,
+        mode: "pinch",
+        client: { x: e.clientX, y: e.clientY },
+        device: pt,
+        lastDevice: pt,
+        lastPinch: pair,
+        at: Date.now(),
+        liveAccepted: null,
+      };
+      dragRef.current = state;
+      showPinchIndicator(pair, dims);
+      enqueueLiveInput({ kind: "pinchDown", ...pair }, (delivered) => {
+        state.liveAccepted = delivered;
+      });
+      return;
+    }
+
     const state: ActivePointerState = {
       pointerId: e.pointerId,
+      mode: "touch",
       client: { x: e.clientX, y: e.clientY },
       device: pt,
       lastDevice: pt,
+      lastPinch: null,
       at: Date.now(),
       liveAccepted: null,
     };
@@ -754,6 +888,15 @@ export function DeviceLivePreview({
     const pt = mapClientPointToDevice(e.clientX, e.clientY, rect, dims.width, dims.height);
     if (!pt || (pt.x === state.lastDevice.x && pt.y === state.lastDevice.y)) return;
     state.lastDevice = pt;
+
+    if (state.mode === "pinch") {
+      const pair = computeSymmetricPinch(pt, dims.width, dims.height);
+      state.lastPinch = pair;
+      showPinchIndicator(pair, dims);
+      enqueueLiveInput({ kind: "pinchMove", ...pair });
+      return;
+    }
+
     enqueueLiveInput({ kind: "touchMove", x: pt.x, y: pt.y });
   };
 
@@ -761,6 +904,7 @@ export function DeviceLivePreview({
     const state = dragRef.current;
     if (!state || state.pointerId !== e.pointerId) return;
     dragRef.current = null;
+    setPinchDots(null);
     const dims = deviceDimsRef.current;
     if (!activeSerial || !dims || !canvasRef.current) return;
 
@@ -768,6 +912,14 @@ export function DeviceLivePreview({
     const rect = canvasRef.current.getBoundingClientRect();
     const endClient = { x: e.clientX, y: e.clientY };
     const endPt = mapClientPointToDevice(e.clientX, e.clientY, rect, dims.width, dims.height) ?? state.lastDevice;
+
+    if (state.mode === "pinch") {
+      const pair = computeSymmetricPinch(endPt, dims.width, dims.height);
+      if (state.liveAccepted !== false) {
+        enqueueLiveInput({ kind: "pinchUp", ...pair });
+      }
+      return;
+    }
 
     if (state.liveAccepted === false) {
       sendFallbackGesture(targetSerial, state, endClient, endPt);
@@ -784,7 +936,11 @@ export function DeviceLivePreview({
     const state = dragRef.current;
     if (!state || state.pointerId !== e.pointerId) return;
     dragRef.current = null;
-    if (state.liveAccepted !== false) {
+    setPinchDots(null);
+    if (state.liveAccepted === false) return;
+    if (state.mode === "pinch" && state.lastPinch) {
+      enqueueLiveInput({ kind: "pinchCancel", ...state.lastPinch });
+    } else {
       enqueueLiveInput({ kind: "touchCancel", x: state.lastDevice.x, y: state.lastDevice.y });
     }
   };
@@ -795,6 +951,53 @@ export function DeviceLivePreview({
     const rect = canvasRef.current.getBoundingClientRect();
     const pt = mapClientPointToDevice(e.clientX, e.clientY, rect, dims.width, dims.height);
     if (!pt) return;
+
+    // Trackpad two-finger pinch fires WheelEvent with `ctrlKey === true`.
+    if (e.ctrlKey && e.deltaY !== 0) {
+      const maxRadius = Math.max(60, Math.round(Math.min(dims.width, dims.height) * 0.44));
+      const existing = trackpadPinchRef.current;
+      const computeAnchorPair = (anchor: DevicePoint, radius: number): PinchPair => ({
+        x1: Math.max(0, Math.min(dims.width, Math.round(anchor.x - radius * 0.7))),
+        y1: Math.max(0, Math.min(dims.height, Math.round(anchor.y - radius * 0.7))),
+        x2: Math.max(0, Math.min(dims.width, Math.round(anchor.x + radius * 0.7))),
+        y2: Math.max(0, Math.min(dims.height, Math.round(anchor.y + radius * 0.7))),
+      });
+      const scheduleFinish = (session: TrackpadPinchSession) => {
+        clearTimeout(session.timer);
+        session.timer = setTimeout(() => {
+          if (trackpadPinchRef.current !== session) return;
+          trackpadPinchRef.current = null;
+          setPinchDots(null);
+          enqueueLiveInput({ kind: "pinchUp", ...session.lastPair });
+        }, TRACKPAD_PINCH_IDLE_MS);
+      };
+
+      const scaleFactor = Math.exp(-e.deltaY * 0.012);
+      if (!existing) {
+        const baseRadius = Math.max(40, Math.round(Math.min(dims.width, dims.height) * 0.18));
+        const startPair = computeAnchorPair(pt, baseRadius);
+        const nextRadius = Math.max(24, Math.min(maxRadius, Math.round(baseRadius * scaleFactor)));
+        const nextPair = computeAnchorPair(pt, nextRadius);
+        const session: TrackpadPinchSession = {
+          anchor: pt,
+          radius: nextRadius,
+          lastPair: nextPair,
+          timer: setTimeout(() => {}, TRACKPAD_PINCH_IDLE_MS),
+        };
+        trackpadPinchRef.current = session;
+        showPinchIndicator(nextPair, dims);
+        enqueueLiveInput({ kind: "pinchDown", ...startPair });
+        enqueueLiveInput({ kind: "pinchMove", ...nextPair });
+        scheduleFinish(session);
+      } else {
+        existing.radius = Math.max(24, Math.min(maxRadius, Math.round(existing.radius * scaleFactor)));
+        existing.lastPair = computeAnchorPair(existing.anchor, existing.radius);
+        showPinchIndicator(existing.lastPair, dims);
+        enqueueLiveInput({ kind: "pinchMove", ...existing.lastPair });
+        scheduleFinish(existing);
+      }
+      return;
+    }
 
     const { vscroll, hscroll } = wheelEventToAndroidScroll(e.deltaX, e.deltaY, e.deltaMode);
     if (vscroll === 0 && hscroll === 0) return;
@@ -813,21 +1016,34 @@ export function DeviceLivePreview({
     });
   };
 
+  const sendTextInput = (text: string) => {
+    if (!activeSerial || !text) return;
+    const targetSerial = activeSerial;
+    enqueueLiveInput({ kind: "text", text }, (delivered) => {
+      if (!delivered) {
+        void call(commands.androidUiInputText(targetSerial, text)).catch(() => {});
+      }
+    });
+  };
+
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (!activeSerial) return;
-    const mapped = mapKeyboardKeyToAndroid(e.key, e.ctrlKey || e.metaKey || e.altKey);
+    if (!activeSerial || e.nativeEvent.isComposing) return;
+    const mapped = mapKeyboardKeyToAndroid(e.key, e.ctrlKey || e.metaKey || e.altKey, e.shiftKey);
     if (!mapped) return;
     e.preventDefault();
-    const targetSerial = activeSerial;
     if (mapped.kind === "key") {
-      sendControl({ kind: "keyEvent", keycode: mapped.keycode });
+      sendKeyWithMeta(mapped.keycode, mapped.metaState ?? null);
     } else {
-      enqueueLiveInput({ kind: "text", text: mapped.text }, (delivered) => {
-        if (!delivered) {
-          void call(commands.androidUiInputText(targetSerial, mapped.text)).catch(() => {});
-        }
-      });
+      sendTextInput(mapped.text);
     }
+  };
+
+  const handlePaste = (e: React.ClipboardEvent<HTMLDivElement>) => {
+    if (!activeSerial) return;
+    const pasted = e.clipboardData?.getData("text/plain");
+    if (!pasted) return;
+    e.preventDefault();
+    sendTextInput(pasted);
   };
 
   if (onlineDevices.length === 0) {
@@ -906,6 +1122,9 @@ export function DeviceLivePreview({
           <T>Recents</T>
         </button>
         <span className={styles.sep} />
+        <button type="button" className={styles.ctrlBtn} title="Cycle Stream Resolution" onClick={handleCycleQuality}>
+          {qualityDim}p
+        </button>
         <IconButton icon="image" size="small" title="Take Screenshot" onClick={handleScreenshot} />
         <button
           type="button"
@@ -928,10 +1147,12 @@ export function DeviceLivePreview({
         tabIndex={0}
         aria-label="Live Android device screen"
         onKeyDown={handleKeyDown}
+        onPaste={handlePaste}
         onWheel={handleWheel}
       >
         <div
           className={clsx(styles.screenWrap, !showScreen && styles.screenWrapHidden)}
+          onContextMenu={(e) => e.preventDefault()}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
@@ -956,6 +1177,18 @@ export function DeviceLivePreview({
               className={styles.ripple}
               style={{ left: `${ripple.leftPct}%`, top: `${ripple.topPct}%` }}
             />
+          )}
+          {pinchDots && (
+            <>
+              <span
+                className={styles.pinchDot}
+                style={{ left: `${pinchDots.p1LeftPct}%`, top: `${pinchDots.p1TopPct}%` }}
+              />
+              <span
+                className={styles.pinchDot}
+                style={{ left: `${pinchDots.p2LeftPct}%`, top: `${pinchDots.p2TopPct}%` }}
+              />
+            </>
           )}
         </div>
 
